@@ -1,6 +1,7 @@
 name: smoke
 
 on:
+  workflow_dispatch:
   push:
     branches: [main, develop, 'feature/**', 'hotfix/**', 'release/**']
   pull_request:
