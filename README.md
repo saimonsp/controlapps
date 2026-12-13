@@ -110,6 +110,16 @@ systemctl --user enable --now controlapps.service
 
 Ajuste `WorkingDirectory`/`ExecStart` no arquivo se o projeto estiver em outro caminho.
 
+## Para IAs instalarem automaticamente 🤖
+
+Qualquer assistente de IA (Claude, ChatGPT, Copilot, Cursor, agentes locais etc.)
+consegue subir o ControlApps na sua máquina sozinho: basta apontar para o arquivo
+**[`AI-INSTALL.md`](AI-INSTALL.md)** deste repositório (ou [`AGENTS.md`](AGENTS.md),
+que indica esse caminho). Ele traz o passo a passo determinístico para Linux e
+Windows — detecção do SO, conferência do Node ≥ 18, `npm test`, `npm start`,
+verificação em `http://127.0.0.1:5555`, personalização via `apps.local.json` e
+troubleshooting — para a IA executar sem erros e sem expor o serviço na rede.
+
 ## Telas do sistema
 
 Capturas de **exemplo com dados 100% fictícios** (máquina Windows de exemplo: hosts, IPs `192.0.2.x`, MACs `02:00:…`, apps e hardware inventados) — servem só para mostrar onde clicar em cada tela, sem nenhum dado de máquina real.
