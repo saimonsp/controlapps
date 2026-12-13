@@ -1,14 +1,17 @@
 # TODO - ControlApps
 
-_Atualizado em 2026-12-13: **1.8.0 publicada no GitHub** (tag `v1.8.0` na `main`, `develop` sincronizada; CI verde em ubuntu+windows). Resta o teste final numa máquina Windows real com sessão interativa/admin. Fora do serviço systemd `--user` (Linux) o servidor não sobe sozinho após reboot._
+_Atualizado em 2026-12-13 (pós-publicação): **repo público `github.com/saimonsp/controlapps`** (MIT, tag/Release `v1.8.0`, histórico público começa no commit único da 1.8.0; origem privada preservada em `controlapps-private` + branch local `backup/pre-public-rewrite`). Imagens do README são **fictícias de exemplo** (mock Windows, sem dados da máquina real) e a config pessoal vai em `apps.local.json` (ignorado). `main`/`develop` protegidas por rulesets (CI ubuntu+windows obrigatória na `main`, via PR). Pendências: merge do PR #1 (`develop→main`) e o teste final numa máquina Windows real com sessão interativa/admin. Fora do serviço systemd `--user` (Linux) o servidor não sobe sozinho após reboot._
 
 ## Pendente imediato
+
+- [ ] **PR #1 `develop → main` mergear** (README clone público + `workflow_dispatch`): checks do PR não foram reportados automaticamente (push/pull_request não dispararam runs no repo novo; `workflow_dispatch` manual funciona e passou ubuntu+windows) — investigar o trigger ou mergear com bypass de admin via PR; depois conferir a CI da `main`
+- [ ] **Teste final em máquina Windows real com sessão interativa/admin** (pendente de hardware): Dashboard/Serviços/Hardware/Apps/Otimizar, encerrar processo próprio, iniciar/parar serviço sem admin e app Node/Python — então declarar paridade total
 
 - [x] Diff revisado e commitado seguindo gitflow: `feature/windows-linux-loaders` → `develop` → release `1.8.0` na `main` (tag `v1.8.0`)
 - [x] Regressão da camada multiplataforma no Linux (2026-12-13): sintaxe de todos os arquivos OK; `npm test` OK (parsers netstat/tasklist/CPU + boot `/api/os`/`/api/system`/`/api/insights`); HTTP 200 em todos os GETs; `/api/optimize/scan` completo OK; validações 400 mantidas
 - [x] Smoke manual da 1.7.0 com o servidor rodando em `127.0.0.1:5555` (2026-12-13): sintaxe OK (`node --check` em `server.js`/`smart.js`/`apps.js`); HTTP 200 em `/`, `/api/system`, `/api/os`, `/api/list` (8 portas + 41 systemd), `/api/apps` (26 apps), `/api/hardware`, `/api/insights?force=1` (score 94, ~8,36 GB liberáveis com segurança) e `/api/optimize/scan` (~47 s — esperado, é a varredura completa); validações retornam 400 para payloads inválidos (`/api/kill`, `/api/docker-control`, `/api/apps-control`, `/api/optimize/run`); traversal codificado não serve arquivo fora de `public/`; Docker com daemon parado responde `available:false` sem quebrar as abas
 
-## Loaders temáticos no lugar dos spinners (feito em 2026-12-13, entra na próxima release)
+## Loaders temáticos no lugar dos spinners (feito em 2026-12-13, na 1.8.0)
 
 - [x] Loader "computador sendo escaneado" (monitor + feixe varrendo a tela + barras, CSS/SVG inline) nos estados de carregamento: Dashboard/insights, Serviços, Docker, Apps, Hardware e análise da aba Otimizar — via `scanLoader()`/`data-scan-loader` em `public/index.html`
 - [x] Loader "duas engrenagens girando juntas" (sentidos opostos) nas ações em andamento: botões ocupados de Insights/Serviços/Docker/Apps/Otimizar — via `gearsLoader()`
@@ -33,7 +36,11 @@ Plano: **uma única base Node puro, zero dependência nova** (sem Electron/frame
 
 - [x] Selo **Usuário/Sistema** (👤/🖥) nas abas Serviços e Apps, com campo `scope`/`owner` vindo do backend (Linux: uid do `/proc` + unidades `--user`; Windows: sessão do processo)
 - [x] Identificação de portas sem processo visível no `ss`: `/proc` (comm/cmdline/uid/cgroup), inode→PID, unidade systemd (`ss -e`), porta na cmdline alheia e assinatura de porta conhecida — validado no host real com **zero `unknown`** (incl. `passimd:27500` via cgroup, `systemd-resolved:53`, `cupsd:631`); sem PID visível os botões Matar/Encerrar ficam desabilitados
-- [x] CI no GitHub Actions (`.github/workflows/smoke.yml`): sintaxe + `npm test` em `ubuntu-latest` e `windows-latest`
+- [x] CI no GitHub Actions (`.github/workflows/smoke.yml`): sintaxe + `npm test` em `ubuntu-latest` e `windows-latest` (inclui `workflow_dispatch` para disparo manual)
+- [x] **Repo público protegido**: `saimonsp/controlapps` público (MIT) criado a partir de snapshot limpo (commit único `6b672e7`); origem privada renomeada para `controlapps-private` (histórico antigo só lá + branch local `backup/pre-public-rewrite`). Rulesets ativas: `main-protected` (exige PR + checks `smoke (ubuntu-latest)`/`smoke (windows-latest)` estritos, sem approvals; admin só via PR) e `develop-protected` (sem force-push/delete); Release `v1.8.0` criada; descrição/topics atualizados
+- [x] **Imagens fictícias no README**: todas as telas de `docs/images/` regeneradas de mock Windows de exemplo (host `notebook-exemplo`, IP `192.0.2.x`, MAC `02:00:…`, apps/hardware inventados) — zero dado da máquina real; galeria com legendas explica onde clicar e como executar em Linux/Windows
+- [x] **Config pessoal fora do repo**: `apps.json` versionado genérico (só o ControlApps); `apps.local.json` (ignorado pelo git) criado a partir do antigo e mesclado com precedência em `loadConfig()` — os 26 apps locais continuam funcionando
+- [x] **Guia para IAs instalarem sozinhas**: `AI-INSTALL.md` (passo a passo determinístico Linux/Windows com verificação e troubleshooting) + `AGENTS.md` apontando para ele + seção no README ensinando qualquer IA a subir a aplicação na máquina do usuário
 
 ## Concluído na 1.7.0
 - [x] Insights como plano seguro de desempenho: score 0–100, total liberável com segurança, selos Seguro/Atenção/Informativo, impacto e ganho estimado por item
@@ -93,4 +100,4 @@ Plano: **uma única base Node puro, zero dependência nova** (sem Electron/frame
 - [ ] Monitorar múltiplos servidores
 - [ ] Terminal web integrado
 - [ ] WebSocket para atualização em tempo real
-- [x] Testes automatizados (smoke dos endpoints) — `npm test` (`scripts/test-platform.js`) criado na 1.8.0; falta ligar CI (ubuntu + windows) no provedor do repo
+- [x] Testes automatizados (smoke dos endpoints) — `npm test` (`scripts/test-platform.js`) criado na 1.8.0; CI ligada no GitHub Actions (ubuntu+windows) e exigida por ruleset na `main`
