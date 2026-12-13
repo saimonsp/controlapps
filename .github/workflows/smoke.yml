@@ -1,0 +1,31 @@
+name: smoke
+
+on:
+  push:
+    branches: [main, develop, 'feature/**', 'hotfix/**', 'release/**']
+  pull_request:
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Syntax check (todos os JS do backend)
+        run: |
+          node --check server.js
+          node --check smart.js
+          node --check apps.js
+          node --check platform/common.js
+          node --check platform/linux.js
+          node --check platform/windows.js
+          node --check platform/index.js
+          node --check scripts/test-platform.js
+      - name: Smoke multiplataforma (parsers + boot + /api/os + /api/system + /api/insights)
+        run: npm test

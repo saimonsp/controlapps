@@ -1,0 +1,1669 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ControlApps - Gerenciador de Serviços</title>
+    <link rel="stylesheet" href="vendor/fa/css/all.min.css">
+    <style>
+        :root {
+            --bg: #0b0f19;
+            --surface: #111827;
+            --surface2: #1a2332;
+            --border: #1e293b;
+            --accent: #3b82f6;
+            --accent2: #8b5cf6;
+            --green: #22c55e;
+            --red: #ef4444;
+            --orange: #f59e0b;
+            --cyan: #06b6d4;
+            --text: #e2e8f0;
+            --muted: #64748b;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, 'Helvetica Neue', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+        body::before {
+            content: ''; position: fixed;
+            top: -50%; left: -50%; width: 200%; height: 200%;
+            background: radial-gradient(ellipse at 20% 50%, rgba(59,130,246,0.08) 0%, transparent 50%),
+                        radial-gradient(ellipse at 80% 20%, rgba(139,92,246,0.06) 0%, transparent 50%);
+            z-index: -1;
+        }
+
+        .header {
+            background: linear-gradient(135deg, rgba(17,24,39,0.95), rgba(26,35,50,0.95));
+            backdrop-filter: blur(20px);
+            padding: 14px 32px;
+            display: flex; justify-content: space-between; align-items: center;
+            border-bottom: 1px solid var(--border);
+            position: sticky; top: 0; z-index: 100;
+        }
+        .logo-group { display: flex; align-items: center; gap: 14px; }
+        .logo-icon {
+            width: 42px; height: 42px;
+            background: linear-gradient(135deg, var(--accent), var(--accent2));
+            border-radius: 12px; display: flex; align-items: center; justify-content: center;
+            font-size: 1.2em; color: #fff;
+            box-shadow: 0 4px 15px rgba(59,130,246,0.3);
+        }
+        .logo-text h1 { font-size: 1.3em; font-weight: 700; background: linear-gradient(135deg, #fff, #94a3b8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .logo-text span { font-size: 0.7em; color: var(--muted); letter-spacing: 2px; text-transform: uppercase; }
+        .header-right { display: flex; align-items: center; gap: 16px; }
+        .sys-badge { display: flex; align-items: center; gap: 8px; background: rgba(59,130,246,0.1); border: 1px solid rgba(59,130,246,0.2); padding: 6px 14px; border-radius: 20px; font-size: 0.8em; color: var(--accent); }
+        .conn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); animation: pulse 2s infinite; }
+        .conn-dot.off { background: var(--red); animation: none; }
+        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+        .container { max-width: 1400px; margin: 0 auto; padding: 24px 20px; }
+
+        /* Tabs principais */
+        .main-tabs { display: flex; gap: 6px; margin-bottom: 24px; }
+        .main-tab {
+            padding: 10px 22px; background: var(--surface); border: 1px solid var(--border);
+            color: var(--muted); border-radius: 10px; cursor: pointer;
+            font-size: 0.9em; font-family: inherit; font-weight: 600;
+            display: flex; align-items: center; gap: 8px; transition: all 0.2s;
+        }
+        .main-tab.active { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; border-color: transparent; }
+        .main-tab:hover:not(.active) { color: var(--text); border-color: var(--muted); }
+
+        .panel { display: none; }
+        .panel.active { display: block; }
+
+        /* ============ DASHBOARD ============ */
+        .sys-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 24px; }
+        .sys-card {
+            background: var(--surface); border: 1px solid var(--border);
+            border-radius: 14px; padding: 18px; position: relative; overflow: hidden;
+        }
+        .sys-card::before { content: ''; position: absolute; top: 0; left: 0; width: 100%; height: 3px; }
+        .sys-card.cpu::before { background: linear-gradient(90deg, var(--accent), var(--cyan)); }
+        .sys-card.mem::before { background: linear-gradient(90deg, var(--green), var(--cyan)); }
+        .sys-card.disk::before { background: linear-gradient(90deg, var(--orange), var(--red)); }
+        .sys-card.net::before { background: linear-gradient(90deg, var(--accent2), var(--accent)); }
+        .sys-label { display: flex; align-items: center; gap: 8px; font-size: 0.82em; color: var(--muted); margin-bottom: 10px; }
+        .sys-label i { font-size: 1em; }
+        .sys-card.cpu .sys-label i { color: var(--accent); }
+        .sys-card.mem .sys-label i { color: var(--green); }
+        .sys-card.disk .sys-label i { color: var(--orange); }
+        .sys-card.net .sys-label i { color: var(--accent2); }
+        .sys-val { font-size: 1.8em; font-weight: 800; line-height: 1; margin-bottom: 4px; }
+        .sys-sub { font-size: 0.78em; color: var(--muted); }
+        .progress-bar { height: 6px; background: rgba(255,255,255,0.06); border-radius: 3px; margin-top: 10px; overflow: hidden; }
+        .progress-fill { height: 100%; border-radius: 3px; transition: width 0.6s ease; }
+        .progress-fill.cpu-fill { background: linear-gradient(90deg, var(--accent), var(--cyan)); }
+        .progress-fill.mem-fill { background: linear-gradient(90deg, var(--green), var(--cyan)); }
+        .progress-fill.disk-fill { background: linear-gradient(90deg, var(--orange), var(--red)); }
+        .progress-fill.net-fill { background: linear-gradient(90deg, var(--accent2), var(--accent)); }
+
+        /* Info row */
+        .info-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 24px; }
+        .info-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+        .info-title { font-size: 0.85em; font-weight: 600; color: var(--muted); margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
+        .info-title i { color: var(--accent); }
+        .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .info-item { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.04); font-size: 0.85em; }
+        .info-item:last-child { border-bottom: none; }
+        .info-item .k { color: var(--muted); }
+        .info-item .v { font-weight: 600; }
+
+        /* Process tables */
+        .proc-table { width: 100%; border-collapse: collapse; font-size: 0.82em; }
+        .proc-table th { text-align: left; padding: 8px 10px; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--border); }
+        .proc-table td { padding: 7px 10px; border-bottom: 1px solid rgba(255,255,255,0.03); }
+        .proc-table tr:hover td { background: rgba(255,255,255,0.02); }
+        .proc-pid { color: var(--cyan); font-weight: 600; }
+
+        /* ============ SERVICES ============ */
+        .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 24px; }
+        .stat-card {
+            background: var(--surface); border: 1px solid var(--border);
+            border-radius: 14px; padding: 18px; position: relative; overflow: hidden;
+            transition: transform 0.2s;
+        }
+        .stat-card:hover { transform: translateY(-2px); }
+        .stats3 { grid-template-columns: repeat(3, 1fr); }
+        .spark { width: 100%; height: 44px; margin-top: 12px; display: block; }
+        .stat-card::after { content: ''; position: absolute; top: 0; right: 0; width: 50px; height: 50px; border-radius: 0 0 0 50px; opacity: 0.06; }
+        .stat-card:nth-child(1)::after { background: var(--accent); }
+        .stat-card:nth-child(2)::after { background: var(--cyan); }
+        .stat-card:nth-child(3)::after { background: var(--green); }
+        .stat-card:nth-child(4)::after { background: var(--orange); }
+        .stat-icon { font-size: 1.4em; margin-bottom: 8px; }
+        .stat-card:nth-child(1) .stat-icon { color: var(--accent); }
+        .stat-card:nth-child(2) .stat-icon { color: var(--cyan); }
+        .stat-card:nth-child(3) .stat-icon { color: var(--green); }
+        .stat-card:nth-child(4) .stat-icon { color: var(--orange); }
+        .stat-num { font-size: 1.8em; font-weight: 800; line-height: 1; }
+        .stat-lbl { color: var(--muted); font-size: 0.8em; margin-top: 4px; }
+
+        .search-wrap { position: relative; margin-bottom: 18px; }
+        .search-wrap i { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+        .search { width: 100%; padding: 12px 16px 12px 44px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; color: var(--text); font-size: 0.92em; font-family: inherit; }
+        .search:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(59,130,246,0.1); }
+        :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+        .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -8px 0 18px; }
+        .tool-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); border-radius: 20px; cursor: pointer; font-family: inherit; font-size: 0.8em; font-weight: 600; transition: all .2s; }
+        .tool-btn:hover { color: var(--text); border-color: var(--accent); }
+        .tool-btn[aria-pressed="true"] { color: var(--orange); border-color: var(--orange); }
+        .toolbar-meta { margin-left: auto; color: var(--muted); font-size: 0.78em; display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+        .banner { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.35); color: #fca5a5; border-radius: 12px; padding: 12px 16px; margin-bottom: 18px; font-size: 0.85em; }
+        .banner[hidden] { display: none; }
+        .banner button { background: transparent; border: 1px solid rgba(239,68,68,0.5); color: #fca5a5; border-radius: 8px; padding: 6px 12px; font-family: inherit; font-size: 0.85em; font-weight: 600; cursor: pointer; }
+        .banner button:hover { background: rgba(239,68,68,0.2); }
+        .table-wrap { overflow-x: auto; }
+        .table-wrap .proc-table { min-width: 380px; }
+        .search-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: transparent; border: none; color: var(--muted); width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-size: 1em; }
+        .search-clear:hover { color: var(--text); background: rgba(255,255,255,0.06); }
+        .svc-toggle { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.82em; margin: -6px 0 14px; cursor: pointer; user-select: none; }
+        .svc-toggle input { accent-color: var(--accent); width: 16px; height: 16px; cursor: pointer; }
+        .svc-count { color: var(--muted); font-size: 0.8em; margin-bottom: 12px; }
+        .modal-overlay { position: fixed; inset: 0; background: rgba(2,6,16,0.7); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px; }
+        .modal-overlay[hidden] { display: none; }
+        .modal { background: var(--surface2); border: 1px solid var(--border); border-radius: 16px; max-width: 440px; width: 100%; padding: 24px; box-shadow: 0 20px 60px rgba(0,0,0,0.5); animation: slideUp .2s ease; }
+        .modal h2 { font-size: 1.05em; margin-bottom: 10px; display: flex; gap: 10px; align-items: center; }
+        .modal h2 i { color: var(--orange); }
+        .modal p { color: var(--muted); font-size: 0.88em; line-height: 1.55; margin-bottom: 20px; }
+        .modal p code { background: rgba(255,255,255,0.07); padding: 1px 6px; border-radius: 5px; color: var(--cyan); font-size: 0.95em; }
+        .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+        .modal-btn { padding: 9px 18px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-family: inherit; font-weight: 600; font-size: 0.85em; cursor: pointer; }
+        .modal-btn:hover { border-color: var(--muted); }
+        .modal-btn.danger { background: var(--red); border-color: var(--red); color: #fff; }
+        .modal-btn.danger:hover { filter: brightness(1.15); }
+        .empty button { margin-top: 12px; }
+        .toast .toast-close { background: transparent; border: none; color: inherit; cursor: pointer; font-size: 1.1em; line-height: 1; padding: 0 2px; opacity: .8; }
+        .svc-info { min-width: 0; }
+        .svc-name, .svc-detail { overflow-wrap: anywhere; }
+        .search::placeholder { color: var(--muted); }
+
+        .tabs { display: flex; gap: 6px; margin-bottom: 20px; }
+        .tab {
+            padding: 8px 18px; background: var(--surface); border: 1px solid var(--border);
+            color: var(--muted); border-radius: 10px; cursor: pointer;
+            font-size: 0.85em; font-family: inherit; font-weight: 500;
+            display: flex; align-items: center; gap: 6px; transition: all 0.2s;
+        }
+        .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+        .tab:hover:not(.active) { color: var(--text); border-color: var(--muted); }
+
+        .svc {
+            background: var(--surface); border: 1px solid var(--border);
+            border-radius: 14px; padding: 16px 20px; margin-bottom: 10px;
+            transition: all 0.2s; position: relative; overflow: hidden;
+        }
+        .svc::before { content: ''; position: absolute; left: 0; top: 0; width: 4px; height: 100%; border-radius: 4px 0 0 4px; }
+        .svc.type-port::before { background: var(--cyan); }
+        .svc.type-systemd::before { background: var(--accent); }
+        .svc.type-app::before { background: var(--accent2); }
+        .svc:hover { border-color: rgba(59,130,246,0.3); transform: translateX(3px); }
+        .svc-top { display: flex; justify-content: space-between; align-items: center; }
+        .svc-info { display: flex; align-items: center; gap: 12px; }
+        .svc-icon {
+            width: 40px; height: 40px; border-radius: 10px;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .svc-icon.port { background: rgba(6,182,212,0.12); color: var(--cyan); }
+        .svc-icon.svc { background: rgba(59,130,246,0.12); color: var(--accent); }
+        .svc-icon.app { background: rgba(139,92,246,0.12); color: var(--accent2); }
+        .svc-icon svg { width: 20px; height: 20px; }
+        .svc-name { font-weight: 600; font-size: 0.95em; }
+        .svc-detail { color: var(--muted); font-size: 0.78em; margin-top: 2px; }
+        .svc-detail code { background: rgba(255,255,255,0.06); padding: 2px 6px; border-radius: 4px; color: var(--cyan); }
+        .badge { padding: 4px 12px; border-radius: 20px; font-size: 0.72em; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+        .b-active { background: rgba(34,197,94,0.12); color: var(--green); }
+        .b-inactive { background: rgba(239,68,68,0.12); color: var(--red); }
+        .b-listen { background: rgba(6,182,212,0.12); color: var(--cyan); }
+        .scope-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: .68em; font-weight: 700; margin-left: 6px; vertical-align: middle; white-space: nowrap; }
+        .scope-badge.user { background: rgba(6,182,212,.14); color: var(--cyan); }
+        .scope-badge.system { background: rgba(245,158,11,.14); color: var(--orange); }
+        .scope-badge i { font-size: .95em; }
+        .btns { display: flex; gap: 6px; margin-top: 12px; padding-left: 52px; }
+        .btn {
+            padding: 6px 14px; border: none; border-radius: 8px;
+            font-size: 0.78em; font-weight: 600; font-family: inherit;
+            cursor: pointer; display: flex; align-items: center; gap: 5px; transition: all 0.15s;
+        }
+        .btn:hover:not(:disabled) { filter: brightness(1.2); transform: translateY(-1px); }
+        .btn:disabled { opacity: 0.3; cursor: not-allowed; }
+        .b-start { background: rgba(34,197,94,0.15); color: var(--green); border: 1px solid rgba(34,197,94,0.2); }
+        .b-stop { background: rgba(239,68,68,0.15); color: var(--red); border: 1px solid rgba(239,68,68,0.2); }
+        .b-restart { background: rgba(245,158,11,0.15); color: var(--orange); border: 1px solid rgba(245,158,11,0.2); }
+        .b-kill { background: rgba(168,85,247,0.15); color: #a855f7; border: 1px solid rgba(168,85,247,0.2); }
+        .b-open { background: rgba(59,130,246,0.15); color: var(--accent); border: 1px solid rgba(59,130,246,0.2); text-decoration: none; }
+        .b-copy { background: rgba(6,182,212,0.12); color: var(--cyan); border: 1px solid rgba(6,182,212,0.2); padding: 6px 10px; }
+
+        /* movimento leve (só transform/opacity): entrada de cartões, pulso de status, progresso listrado */
+        .panel.active { animation: panelIn .25s ease; }
+        @keyframes panelIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+        .svc.anim-in { animation: cardIn .3s ease backwards; }
+        @keyframes cardIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+        .svc.is-running::before { background: var(--green); }
+        .dot-run { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); margin-right: 6px; vertical-align: middle; animation: pulseDot 2s ease-out infinite; }
+        @keyframes pulseDot { 0% { box-shadow: 0 0 0 0 rgba(34,197,94,.45); } 70% { box-shadow: 0 0 0 7px rgba(34,197,94,0); } 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); } }
+        .progress-fill { position: relative; overflow: hidden; }
+        .progress-fill::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(45deg, rgba(255,255,255,.10) 0 8px, rgba(255,255,255,0) 8px 16px); animation: stripesMove 1.1s linear infinite; }
+        @keyframes stripesMove { from { background-position: 0 0; } to { background-position: 23px 0; } }
+        .logo-icon { background-size: 220% 220%; animation: gradShift 7s ease infinite; }
+        @keyframes gradShift { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+        .stat-card:hover { box-shadow: 0 8px 22px rgba(0,0,0,.35); }
+        .toast span { white-space: pre-wrap; }
+        .opt-act { margin-left: auto; flex: none; }
+        .opt-cat { padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,.05); }
+        .opt-cat:last-child { border-bottom: none; }
+        .opt-cat-head { display: flex; align-items: center; gap: 10px; }
+        .opt-cat-label { font-weight: 600; font-size: .9em; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+        .opt-cat-bytes { color: var(--cyan); font-weight: 600; font-size: .82em; white-space: nowrap; }
+        .opt-item { display: flex; align-items: center; gap: 10px; padding: 5px 0 5px 26px; font-size: .85em; color: var(--muted); }
+        .opt-item:hover { color: var(--text); }
+        .opt-path { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+        .insight-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.05); }
+        .insight-row:last-child { border-bottom: none; }
+        .insight-row > i { font-size: 1.15em; flex: none; }
+        .insight-txt { flex: 1; min-width: 0; }
+        .insight-title { font-weight: 600; font-size: .9em; overflow-wrap: anywhere; }
+        .insight-summary { font-size: .85em; color: var(--muted); padding: 2px 0 8px; border-bottom: 1px solid rgba(255,255,255,.05); margin-bottom: 4px; line-height: 1.5; }
+        .insight-summary b { color: var(--text); }
+        .insight-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+        .insight-badge { font-size: .72em; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+        .insight-badge.seguro { background: rgba(34,197,94,.14); color: var(--green); }
+        .insight-badge.atencao { background: rgba(245,158,11,.14); color: var(--orange); }
+        .insight-badge.informativo { background: rgba(59,130,246,.12); color: var(--accent); }
+        .insight-badge.gain { background: rgba(6,182,212,.12); color: var(--cyan); }
+
+        .toast {
+            position: fixed; bottom: 24px; right: 24px;
+            padding: 14px 22px; border-radius: 12px; font-weight: 600; font-size: 0.88em;
+            z-index: 999; display: flex; align-items: center; gap: 10px;
+            animation: slideUp 0.3s ease; backdrop-filter: blur(10px);
+        }
+        .toast.ok { background: rgba(34,197,94,0.9); color: #fff; }
+        .toast.err { background: rgba(239,68,68,0.9); color: #fff; }
+        @keyframes slideUp { from { transform: translateY(30px); opacity: 0; } }
+
+        .empty { text-align: center; color: var(--muted); padding: 40px 20px; }
+        .empty i { font-size: 2.5em; margin-bottom: 12px; display: block; opacity: 0.3; }
+
+        /* Loaders temáticos: scan (carregamento de dados) e engrenagens (ações em andamento).
+           Só CSS/SVG inline, sem dependência nova; prefers-reduced-motion (abaixo) congela tudo. */
+        .scan-loader { display: block; }
+        .scan-svg { width: 122px; height: auto; display: block; margin: 0 auto 12px; overflow: hidden; }
+        .scan-frame { fill: none; stroke: var(--muted); stroke-width: 3; opacity: .85; }
+        .scan-screen { fill: rgba(59,130,246,.07); stroke: rgba(59,130,246,.30); stroke-width: 1.5; }
+        .scan-beam { fill: rgba(6,182,212,.22); stroke: var(--cyan); stroke-width: 2; animation: scanMove 1.5s ease-in-out infinite alternate; }
+        @keyframes scanMove { from { transform: translateY(0); } to { transform: translateY(31px); } }
+        .scan-bars rect { fill: var(--accent); opacity: .5; animation: scanBars 1.15s ease-in-out infinite alternate; }
+        .scan-bars rect:nth-child(2) { animation-delay: .12s; }
+        .scan-bars rect:nth-child(3) { animation-delay: .24s; }
+        .scan-bars rect:nth-child(4) { animation-delay: .36s; }
+        .scan-bars rect:nth-child(5) { animation-delay: .48s; }
+        @keyframes scanBars { from { opacity: .28; } to { opacity: .75; } }
+        .scan-stand { fill: none; stroke: var(--muted); stroke-width: 3; stroke-linecap: round; }
+        .scan-label { color: var(--muted); font-size: .9em; }
+
+        .gears-loader { display: inline-flex; align-items: center; gap: 1px; line-height: 1; vertical-align: middle; flex: none; font-size: 1.25em; }
+        .gears-loader .gear-a, .gears-loader .gear-b { display: inline-block; transform-origin: 50% 50%; animation: gearSpin 1.15s linear infinite; }
+        .gears-loader .gear-b { font-size: .72em; margin-left: -1px; color: var(--cyan); animation-direction: reverse; animation-duration: .95s; }
+        @keyframes gearSpin { to { transform: rotate(360deg); } }
+
+        .net-iface {
+            background: var(--surface2); border: 1px solid var(--border); border-radius: 12px;
+            padding: 14px 18px; flex: 1; min-width: 280px; position: relative;
+        }
+        .net-iface.is-up { border-left: 3px solid var(--green); }
+        .net-iface.is-down { border-left: 3px solid var(--red); opacity: 0.6; }
+        .net-iface-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+        .net-iface-name { font-weight: 700; font-size: 1em; display: flex; align-items: center; gap: 8px; }
+        .net-iface-name .dot { width: 8px; height: 8px; border-radius: 50%; }
+        .net-iface-name .dot.up { background: var(--green); }
+        .net-iface-name .dot.down { background: var(--red); }
+        .net-iface-badge { font-size: 0.7em; padding: 2px 8px; border-radius: 10px; background: rgba(59,130,246,0.12); color: var(--accent); }
+        .net-iface-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; font-size: 0.8em; }
+        .net-iface-grid .nk { color: var(--muted); }
+        .net-iface-grid .nv { font-weight: 600; font-family: 'SF Mono', monospace; }
+        .net-iface-grid .nv.rx { color: var(--green); }
+        .net-iface-grid .nv.tx { color: var(--accent); }
+
+        /* Hardware */
+        .hw-section { margin-bottom: 20px; }
+        .hw-section-title {
+            font-size: 0.9em; font-weight: 700; color: var(--accent);
+            display: flex; align-items: center; gap: 8px;
+            margin-bottom: 12px; padding-bottom: 8px;
+            border-bottom: 1px solid var(--border);
+        }
+        .hw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 12px; }
+        .hw-card {
+            background: var(--surface2); border: 1px solid var(--border);
+            border-radius: 12px; padding: 14px 18px;
+        }
+        .hw-card-header {
+            font-size: 0.82em; font-weight: 600; color: var(--muted);
+            margin-bottom: 10px; display: flex; align-items: center; gap: 8px;
+        }
+        .hw-card-header i { color: var(--accent2); }
+        .hw-row { display: flex; justify-content: space-between; padding: 5px 0; font-size: 0.82em; border-bottom: 1px solid rgba(255,255,255,0.03); }
+        .hw-row:last-child { border-bottom: none; }
+        .hw-row .hk { color: var(--muted); }
+        .hw-row .hv { font-weight: 600; max-width: 60%; text-align: right; word-break: break-all; }
+        .hw-badge {
+            display: inline-block; padding: 3px 10px; border-radius: 8px;
+            font-size: 0.72em; font-weight: 600; background: rgba(59,130,246,0.12);
+            color: var(--accent); margin: 2px;
+        }
+        .hw-flags { max-height: 80px; overflow-y: auto; font-size: 0.75em; line-height: 1.5; color: var(--muted); }
+
+        @media (max-width: 900px) {
+            .sys-grid, .stats, .stats3 { grid-template-columns: repeat(2, 1fr); }
+            .info-row { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 600px) {
+            .sys-grid, .stats, .stats3 { grid-template-columns: 1fr; }
+            .header { padding: 12px 16px; flex-wrap: wrap; gap: 10px; }
+            .header-right { flex-wrap: wrap; gap: 8px; }
+            .logo-text h1 { font-size: 1.1em; }
+            .container { padding: 14px; }
+            .main-tabs { overflow-x: auto; padding-bottom: 2px; }
+            .main-tab { flex: 0 0 auto; }
+            .svc-top { flex-wrap: wrap; gap: 8px; }
+            .btns { padding-left: 0; flex-wrap: wrap; }
+            .btn { min-height: 38px; padding: 8px 14px; }
+            .toolbar-meta { margin-left: 0; }
+            .toolbar-meta .shortcuts { display: none; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition: none !important; }
+            .svc:hover, .stat-card:hover { transform: none; }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="logo-group">
+            <div class="logo-icon"><i class="fas fa-server"></i></div>
+            <div class="logo-text">
+                <h1>ControlApps</h1>
+                <span>Gerenciador de Serviços</span>
+            </div>
+        </div>
+        <div class="header-right">
+            <div class="sys-badge"><i class="fas fa-desktop"></i> <span id="osName">Linux</span></div>
+            <div class="sys-badge"><i class="fas fa-clock"></i> <span id="uptime">--</span></div>
+            <div class="sys-badge" role="status"><span class="conn-dot" id="connDot"></span> <span id="connText">Conectando…</span></div>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="main-tabs" role="tablist" aria-label="Seções do ControlApps" id="mainTabs">
+            <button class="main-tab active" role="tab" id="tab-dashboard" aria-controls="dashboard" aria-selected="true" onclick="showPanel('dashboard',this)"><i class="fas fa-chart-bar" aria-hidden="true"></i> Dashboard</button>
+            <button class="main-tab" role="tab" id="tab-services" aria-controls="services" aria-selected="false" tabindex="-1" onclick="showPanel('services',this)"><i class="fas fa-cogs" aria-hidden="true"></i> Serviços</button>
+            <button class="main-tab" role="tab" id="tab-docker" aria-controls="docker" aria-selected="false" tabindex="-1" onclick="showPanel('docker',this)"><i class="fas fa-cube" aria-hidden="true"></i> Docker</button>
+            <button class="main-tab" role="tab" id="tab-hardware" aria-controls="hardware" aria-selected="false" tabindex="-1" onclick="showPanel('hardware',this)"><i class="fas fa-microchip" aria-hidden="true"></i> Hardware</button>
+            <button class="main-tab" role="tab" id="tab-apps" aria-controls="apps" aria-selected="false" tabindex="-1" onclick="showPanel('apps',this)"><i class="fas fa-layer-group" aria-hidden="true"></i> Apps</button>
+            <button class="main-tab" role="tab" id="tab-optimize" aria-controls="optimize" aria-selected="false" tabindex="-1" onclick="showPanel('optimize',this)"><i class="fas fa-broom" aria-hidden="true"></i> Otimizar</button>
+        </div>
+
+        <div class="toolbar">
+            <button class="tool-btn" id="pauseBtn" aria-pressed="false" onclick="toggleAuto()"><i class="fas fa-pause" aria-hidden="true"></i> Pausar atualização</button>
+            <button class="tool-btn" onclick="refreshAll()"><i class="fas fa-sync-alt" aria-hidden="true"></i> Atualizar agora</button>
+            <div class="toolbar-meta">
+                <span class="shortcuts">Atalhos: <b>1</b>–<b>6</b> abas &nbsp; <b>/</b> buscar &nbsp; <b>R</b> atualizar &nbsp; <b>P</b> pausar</span>
+                <span id="lastUpdated">—</span>
+            </div>
+        </div>
+
+        <div class="banner" id="errorBanner" role="alert" hidden>
+            <span id="bannerMsg"></span>
+            <button onclick="refreshAll()">Tentar novamente</button>
+        </div>
+
+        <!-- DASHBOARD -->
+        <div class="panel active" id="dashboard" role="tabpanel" aria-labelledby="tab-dashboard">
+            <div class="info-card" style="margin-bottom:14px">
+                <div class="info-title" style="display:flex;align-items:center;gap:10px"><i class="fas fa-lightbulb" aria-hidden="true" style="color:var(--orange)"></i> Insights inteligentes
+                    <span id="insightsAt" style="margin-left:auto;font-weight:400;font-size:.85em;color:var(--muted)"></span>
+                    <button class="tool-btn" onclick="loadInsights(this)" title="Recalcular insights"><i class="fas fa-sync-alt" aria-hidden="true"></i> Atualizar</button>
+                </div>
+                <div id="insightsSummary" class="insight-summary" hidden></div>
+                <div id="insightsBody"><div class="empty" style="padding:16px" data-scan-loader="Calculando insights…">Calculando insights…</div></div>
+            </div>
+            <div class="sys-grid">
+                <div class="sys-card cpu">
+                    <div class="sys-label"><i class="fas fa-microchip"></i> CPU</div>
+                    <div class="sys-val" id="cpuUsage">--%</div>
+                    <div class="sys-sub" id="cpuModel">--</div>
+                    <div class="progress-bar"><div class="progress-fill cpu-fill" id="cpuBar" style="width:0%" role="progressbar" aria-label="Uso de CPU" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div><canvas class="spark" id="cpuSpark" width="260" height="44" role="img" aria-label="Histórico de uso de CPU"></canvas>
+                </div>
+                <div class="sys-card mem">
+                    <div class="sys-label"><i class="fas fa-memory"></i> Memória</div>
+                    <div class="sys-val" id="memUsage">--%</div>
+                    <div class="sys-sub" id="memDetail">--</div>
+                    <div class="progress-bar"><div class="progress-fill mem-fill" id="memBar" style="width:0%" role="progressbar" aria-label="Uso de memória" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div><canvas class="spark" id="memSpark" width="260" height="44" role="img" aria-label="Histórico de uso de memória"></canvas>
+                </div>
+                <div class="sys-card disk">
+                    <div class="sys-label"><i class="fas fa-hdd"></i> Disco</div>
+                    <div class="sys-val" id="diskUsage">--%</div>
+                    <div class="sys-sub" id="diskDetail">--</div>
+                    <div class="progress-bar"><div class="progress-fill disk-fill" id="diskBar" style="width:0%" role="progressbar" aria-label="Uso de disco" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
+                </div>
+                <div class="sys-card net">
+                    <div class="sys-label"><i class="fas fa-network-wired"></i> Rede</div>
+                    <div class="sys-val" id="netTotal">--</div>
+                    <div class="sys-sub" id="netDetail">--</div>
+                    <div class="progress-bar"><div class="progress-fill net-fill" id="netBar" style="width:0%" role="progressbar" aria-label="Tráfego de rede total" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
+                </div>
+            </div>
+
+            <div class="info-row" style="grid-template-columns:1fr;">
+                <div class="info-card">
+                    <div class="info-title"><i class="fas fa-network-wired"></i> Interfaces de Rede</div>
+                    <div id="netInterfaces" style="display:flex;gap:12px;flex-wrap:wrap;"></div>
+                </div>
+            </div>
+
+            <div class="info-row">
+                <div class="info-card">
+                    <div class="info-title"><i class="fas fa-info-circle"></i> Sistema</div>
+                    <div class="info-grid">
+                        <div class="info-item"><span class="k">Hostname</span><span class="v" id="iHostname">--</span></div>
+                        <div class="info-item"><span class="k">Kernel</span><span class="v" id="iKernel">--</span></div>
+                        <div class="info-item"><span class="k">Núcleos da CPU</span><span class="v" id="iCores">--</span></div>
+                        <div class="info-item"><span class="k">Carga média</span><span class="v" id="iLoad">--</span></div>
+                        <div class="info-item"><span class="k">Swap</span><span class="v" id="iSwap">--</span></div>
+                        <div class="info-item"><span class="k">Data/Hora</span><span class="v" id="iDate">--</span></div>
+                    </div>
+                </div>
+                <div class="info-card">
+                    <div class="info-title"><i class="fas fa-tachometer-alt"></i> Top Processos (CPU)</div>
+                    <div class="table-wrap"><table class="proc-table" id="topCpuTable">
+                        <thead><tr><th>PID</th><th>Nome</th><th>CPU%</th><th>MEM%</th></tr></thead>
+                        <tbody></tbody>
+                    </table></div>
+                </div>
+            </div>
+            <div class="info-row">
+                <div class="info-card">
+                    <div class="info-title"><i class="fas fa-chart-area"></i> Top Processos (MEM)</div>
+                    <div class="table-wrap"><table class="proc-table" id="topMemTable">
+                        <thead><tr><th>PID</th><th>Nome</th><th>CPU%</th><th>MEM%</th></tr></thead>
+                        <tbody></tbody>
+                    </table></div>
+                </div>
+                <div class="info-card">
+                    <div class="info-title"><i class="fas fa-hdd"></i> Detalhes do Disco</div>
+                    <div class="info-grid">
+                        <div class="info-item"><span class="k">Total</span><span class="v" id="dTotal">--</span></div>
+                        <div class="info-item"><span class="k">Usado</span><span class="v" id="dUsed">--</span></div>
+                        <div class="info-item"><span class="k">Disponível</span><span class="v" id="dAvail">--</span></div>
+                        <div class="info-item"><span class="k">Inodes</span><span class="v" id="dInodes">--</span></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- SERVICES -->
+        <div class="panel" id="services" role="tabpanel" aria-labelledby="tab-services">
+            <div class="stats">
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-globe"></i></div><div class="stat-num" id="sTotal">–</div><div class="stat-lbl">Itens detectados</div></div>
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-network-wired"></i></div><div class="stat-num" id="sPort">–</div><div class="stat-lbl">Portas Ativas</div></div>
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-check-circle"></i></div><div class="stat-num" id="sActive">–</div><div class="stat-lbl">Ativos</div></div>
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-cogs"></i></div><div class="stat-num" id="sSvc">–</div><div class="stat-lbl">Serviços do SO</div></div>
+            </div>
+            <div class="search-wrap"><i class="fas fa-search" aria-hidden="true"></i><label class="sr-only" for="search">Buscar serviço ou porta</label><input type="search" class="search" id="search" placeholder="Buscar serviço ou porta...  ( / )" oninput="onSearchInput()"><button class="search-clear" id="searchClear" aria-label="Limpar busca" onclick="clearSearch()" hidden>×</button></div>
+            <label class="svc-toggle"><input type="checkbox" id="showAllSvc" onchange="toggleShowAll(this.checked)"> Mostrar também itens não-web (banco de dados, DNS, impressão…)</label>
+            <div class="tabs" role="tablist" aria-label="Filtro de serviços" id="svcTabs">
+                <button class="tab active" role="tab" aria-selected="true" onclick="setTab('all',this)"><i class="fas fa-list" aria-hidden="true"></i> Todos</button>
+                <button class="tab" role="tab" aria-selected="false" onclick="setTab('port',this)"><i class="fas fa-plug" aria-hidden="true"></i> Portas</button>
+                <button class="tab" role="tab" aria-selected="false" onclick="setTab('systemd',this)"><i class="fas fa-cog" aria-hidden="true"></i> Serviços</button>
+            </div>
+            <p class="svc-count" id="svcCount" aria-live="polite"></p>
+            <div id="svcList"><div class="empty" data-scan-loader="Carregando serviços…">Carregando serviços…</div></div>
+        </div>
+
+        <!-- DOCKER -->
+        <div class="panel" id="docker" role="tabpanel" aria-labelledby="tab-docker">
+            <div class="stats stats3">
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-play" aria-hidden="true"></i></div><div class="stat-num" id="dRun">–</div><div class="stat-lbl">Rodando</div></div>
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-stop" aria-hidden="true"></i></div><div class="stat-num" id="dStop">–</div><div class="stat-lbl">Parados</div></div>
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-cube" aria-hidden="true"></i></div><div class="stat-num" id="dTotC">–</div><div class="stat-lbl">Containers</div></div>
+            </div>
+            <p class="svc-count">Containers criados neste host (parados e rodando). Iniciar, parar e reiniciar via Docker.</p>
+            <div id="dockerList"><div class="empty" data-scan-loader="Carregando containers…">Carregando containers…</div></div>
+        </div>
+
+        <!-- HARDWARE -->
+        <div class="panel" id="hardware" role="tabpanel" aria-labelledby="tab-hardware">
+            <div id="hwContent" style="text-align:center;color:var(--muted);padding:40px;" data-scan-loader="Carregando hardware…">Carregando hardware…</div>
+        </div>
+
+        <!-- APPS -->
+        <div class="panel" id="apps" role="tabpanel" aria-labelledby="tab-apps">
+            <div class="stats stats3">
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-play" aria-hidden="true"></i></div><div class="stat-num" id="aRun">–</div><div class="stat-lbl">Rodando</div></div>
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-stop" aria-hidden="true"></i></div><div class="stat-num" id="aStop">–</div><div class="stat-lbl">Parados</div></div>
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-layer-group" aria-hidden="true"></i></div><div class="stat-num" id="aTot">–</div><div class="stat-lbl">Aplicativos</div></div>
+            </div>
+            <p class="svc-count">Aplicativos detectados no diretório de projetos. Ao iniciar, as dependências que faltam são instaladas (npm/pip); ao parar, todos os processos dependentes são encerrados.</p>
+            <div class="search-wrap"><i class="fas fa-search" aria-hidden="true"></i><label class="sr-only" for="appSearch">Buscar aplicativo</label><input type="search" class="search" id="appSearch" placeholder="Buscar aplicativo, porta ou caminho...  ( / )" oninput="renderApps()"><button class="search-clear" id="appSearchClear" aria-label="Limpar busca" onclick="clearAppSearch()" hidden>×</button></div>
+            <div class="tabs" role="tablist" aria-label="Filtro de aplicativos" id="appFilterTabs">
+                <button class="tab active" role="tab" aria-selected="true" onclick="setAppFilter('all',this)"><i class="fas fa-list" aria-hidden="true"></i> Todos</button>
+                <button class="tab" role="tab" aria-selected="false" onclick="setAppFilter('running',this)"><i class="fas fa-play" aria-hidden="true"></i> Rodando</button>
+                <button class="tab" role="tab" aria-selected="false" onclick="setAppFilter('stopped',this)"><i class="fas fa-stop" aria-hidden="true"></i> Parados</button>
+            </div>
+            <p class="svc-count" id="appsCount" aria-live="polite"></p>
+            <div id="appsList"><div class="empty" data-scan-loader="Carregando aplicativos…">Carregando aplicativos…</div></div>
+        </div>
+
+        <!-- OPTIMIZE -->
+        <div class="panel" id="optimize" role="tabpanel" aria-labelledby="tab-optimize">
+            <div class="stats stats3">
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-memory" aria-hidden="true"></i></div><div class="stat-num" id="oAvail">–</div><div class="stat-lbl">Memória disponível</div></div>
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-database" aria-hidden="true"></i></div><div class="stat-num" id="oCache">–</div><div class="stat-lbl">Cache do sistema</div></div>
+                <div class="stat-card"><div class="stat-icon"><i class="fas fa-broom" aria-hidden="true"></i></div><div class="stat-num" id="oFree">–</div><div class="stat-lbl">Liberável no disco</div></div>
+            </div>
+            <p class="svc-count">Analisa memória e disco (caches, temporários, Docker, arquivos grandes e duplicados). Cada item tem seu próprio botão de ação, sempre com confirmação antes de apagar.</p>
+            <div style="margin-bottom:14px"><button class="tool-btn" id="optScanBtn" onclick="scanOptimize(true)"><i class="fas fa-search" aria-hidden="true"></i> Analisar agora</button></div>
+            <div id="optBody"><div class="empty"><i class="fas fa-broom" aria-hidden="true"></i>Nada analisado ainda. Clique em “Analisar agora” quando quiser atualizar memória e disco.</div></div>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="confirmOverlay" hidden>
+        <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
+            <h2 id="confirmTitle"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> <span id="confirmTitleText">Confirmar</span></h2>
+            <p id="confirmBody"></p>
+            <div class="modal-actions">
+                <button class="modal-btn" id="confirmCancel">Cancelar</button>
+                <button class="modal-btn danger" id="confirmOk">Confirmar</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const SVG = {
+            server: `<svg viewBox="0 0 512 512" fill="currentColor" width="20" height="20"><path d="M480 160H32C14.3 160 0 174.3 0 192v128c0 17.7 14.3 32 32 32h448c17.7 0 32-14.3 32-32V192c0-17.7-14.3-32-32-32zM48 304v-64c0-8.8 7.2-16 16-16h64c8.8 0 16 7.2 16 16v64c0 8.8-7.2 16-16 16H64c-8.8 0-16-7.2-16-16zm288 128H32c-17.7 0-32 14.3-32 32v128c0 17.7 14.3 32 32 32h304c17.7 0 32-14.3 32-32V464c0-17.7-14.3-32-32-32zm-48 96v-64c0-8.8 7.2-16 16-16h64c8.8 0 16 7.2 16 16v64c0 8.8-7.2 16-16 16h-64c-8.8 0-16-7.2-16-16zM480 0H32C14.3 0 0 14.3 0 32v128c0 17.7 14.3 32 32 32h448c17.7 0 32-14.3 32-32V32c0-17.7-14.3-32-32-32zM48 144v-64c0-8.8 7.2-16 16-16h64c8.8 0 16 7.2 16 16v64c0 8.8-7.2 16-16 16H64c-8.8 0-16-7.2-16-16zm384 0v-64c0-8.8 7.2-16 16-16h64c8.8 0 16 7.2 16 16v64c0 8.8-7.2 16-16 16h-64c-8.8 0-16-7.2-16-16z"/></svg>`,
+            node: `<svg viewBox="0 0 448 512" fill="currentColor" width="20" height="20"><path d="M224 373.12c-25.24-31.67-40.08-59.43-45-83.18-22.55-88 112.61-88 90.06 0-5.45 24.25-20.29 52-45.09 83.18zM193.13 425.85C109.32 441.11 33.57 481.57 0 504l224-32 224 32c-33.57-22.43-109.32-62.89-193.13-78.15z"/></svg>`,
+            python: `<svg viewBox="0 0 448 512" fill="currentColor" width="20" height="20"><path d="M192.1 4.7C164.8.5 150.8 0 133.9 0 99.2 0 96.4 25.5 96.4 47.8v47.2h50.5v15.3H64.3C28.3 110.3 0 141.5 0 193.8v52.4c0 52.3 28.3 83.5 64.3 83.5h40.6v-44.1c0-31.3 25.5-57.8 56.7-57.8h50.5c25.4 0 45.8-20.5 45.8-45.8V93.5c0-25.4-45.8-73.6-80-93z"/></svg>`,
+            docker: `<svg viewBox="0 0 448 512" fill="currentColor" width="20" height="20"><path d="M448 160H272V96c0-17.7-14.3-32-32-32h-32c-17.7 0-32 14.3-32 32v64H32C14.3 160 0 174.3 0 192v224c0 17.7 14.3 32 32 32h16c0 35.3 28.7 64 64 64s64-28.7 64-64h128c0 35.3 28.7 64 64 64s64-28.7 64-64h16c17.7 0 32-14.3 32-32V192c0-17.7-14.3-32-32-32z"/></svg>`,
+            cube: `<svg viewBox="0 0 512 512" fill="currentColor" width="20" height="20"><path d="M234.9 32.3L61.3 144.7c-14.2 9.2-22.1 25.2-20.1 41.8l9.6 79.6c1.9 15.6 12.5 28.7 27.6 32.7l73.8 19.3c5.8 1.5 10.2 6.4 11.2 12.3l13.7 82.6c1.8 10.8 11.3 19 22.2 19h55c10.9 0 20.4-8.2 22.2-19l13.7-82.6c1-5.9 5.4-10.8 11.2-12.3l73.8-19.3c15.1-4 25.7-17.1 27.6-32.7l9.6-79.6c2-16.6-5.9-32.6-20.1-41.8L277.1 32.3c-8.7-5.6-19.3-5.6-28.2 0z"/></svg>`
+        };
+
+        const WEB_PORTS = new Set(['80','443','3000','3001','4000','4200','5000','5173','5500','5555','7000','8000','8008','8080','8081','8443','8888','9000','9090','9200','27017']);
+        const WEB_NAMES = /nginx|apache|httpd|caddy|node|uvicorn|gunicorn|flask|django|express|next|react|vue|angular|tomcat|jenkins|grafana|kibana|prometheus|portainer|traefik|haproxy|php|puma|web|api|app|server|fastapi|spring|docker|podman/i;
+        let svcData = { listening: [], systemd: [] };
+        let svcTab = 'all';
+        let autoRefresh = true;
+        let svcLoaded = false, hwLoaded = false, dockerLoaded = false, dockerSeen = false;
+        let appsLoaded = false, appsBusy = false, appsData = [], appsDir = '', lastAppsSig = '', lastDockerSig = '';
+        let appFilter = 'all';
+        const cpuHist = [], memHist = [];
+        const HIST_MAX = 24;
+        let lastSvcSig = '';
+        let showAllSvc = false;
+        let confirmResolve = null, lastFocus = null;
+
+        function esc(v) {
+            return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+        function fmtMB(mb) {
+            mb = Number(mb) || 0;
+            return mb >= 1024 ? (mb/1024).toFixed(1).replace('.', ',') + ' GB' : mb + ' MB';
+        }
+
+        function fmtBytes(b) {
+            if (b < 1024) return b + ' B';
+            if (b < 1048576) return (b/1024).toFixed(1) + ' KB';
+            if (b < 1073741824) return (b/1048576).toFixed(1) + ' MB';
+            return (b/1073741824).toFixed(2) + ' GB';
+        }
+
+        // Loader de página/dados: computador sendo escaneado (feixe varre a tela).
+        function scanLoaderHTML(label) {
+            return '<span class="scan-loader" role="status" aria-label="' + esc(label) + '">' +
+                '<svg class="scan-svg" viewBox="0 0 120 86" aria-hidden="true" focusable="false">' +
+                '<rect class="scan-frame" x="8" y="8" width="104" height="62" rx="9"></rect>' +
+                '<rect class="scan-screen" x="16" y="16" width="88" height="46" rx="5"></rect>' +
+                '<g class="scan-bars"><rect x="26" y="48" width="7" height="8" rx="1.5"></rect><rect x="40" y="40" width="7" height="16" rx="1.5"></rect><rect x="54" y="44" width="7" height="12" rx="1.5"></rect><rect x="68" y="32" width="7" height="24" rx="1.5"></rect><rect x="82" y="38" width="7" height="18" rx="1.5"></rect></g>' +
+                '<rect class="scan-beam" x="16" y="20" width="88" height="5" rx="2.5"></rect>' +
+                '<path class="scan-stand" d="M48 72h24M60 72v7M42 82h36"></path>' +
+                '</svg><span class="scan-label">' + esc(label) + '</span></span>';
+        }
+        function scanLoader(label) { return '<div class="empty">' + scanLoaderHTML(label) + '</div>'; }
+        // Loader de ação em andamento: duas engrenagens girando em sentidos opostos.
+        function gearsLoader(label, srLabel) {
+            return '<span class="gears-loader" aria-hidden="true"><i class="fas fa-cog gear-a"></i><i class="fas fa-cog gear-b"></i></span>' +
+                (label ? ' ' + esc(label) : '') + (srLabel ? '<span class="sr-only">' + esc(srLabel) + '</span>' : '');
+        }
+        document.querySelectorAll('[data-scan-loader]').forEach(el => {
+            el.setAttribute('role', 'status');
+            el.innerHTML = scanLoaderHTML(el.getAttribute('data-scan-loader'));
+        });
+
+        function pushHist(arr, v) {
+            arr.push(Number(v) || 0);
+            if (arr.length > HIST_MAX) arr.shift();
+        }
+        function drawSpark(id, data, color) {
+            const cv = document.getElementById(id);
+            if (!cv || data.length < 2) return;
+            const ctx = cv.getContext('2d');
+            const w = cv.width, h = cv.height;
+            ctx.clearRect(0, 0, w, h);
+            const pts = data.map((v, i) => [i / (HIST_MAX - 1) * w, h - 3 - Math.min(v, 100) / 100 * (h - 8)]);
+            ctx.beginPath();
+            pts.forEach((pt, i) => i ? ctx.lineTo(pt[0], pt[1]) : ctx.moveTo(pt[0], pt[1]));
+            ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+            ctx.lineTo(pts[pts.length - 1][0], h); ctx.lineTo(pts[0][0], h); ctx.closePath();
+            ctx.fillStyle = color + '2e'; ctx.fill();
+            const last = pts[pts.length - 1];
+            ctx.beginPath(); ctx.arc(last[0], last[1], 3, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
+        }
+
+        // ---- Insights inteligentes (regras locais sobre os dados já coletados) ----
+        let insightsBusy = false;
+        const INSIGHT_ICON = { crit: 'fa-exclamation-circle', warn: 'fa-triangle-exclamation', info: 'fa-lightbulb' };
+        const INSIGHT_COLOR = { crit: 'var(--red)', warn: 'var(--orange)', info: 'var(--accent)' };
+        async function loadInsights(btn) {
+            if (insightsBusy) return;
+            insightsBusy = true;
+            const oldHtml = btn ? btn.innerHTML : null;
+            if (btn) { btn.disabled = true; btn.innerHTML = gearsLoader('', 'Recalculando insights…'); }
+            try {
+                const r = await fetch('/api/insights?force=' + (btn ? '1' : '0'));
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                const d = await r.json();
+                if (d.error) throw new Error(d.error);
+                renderInsights(d);
+            } catch(e) {
+                document.getElementById('insightsBody').innerHTML = '<div class="empty" style="padding:16px"><i class="fas fa-exclamation-circle" aria-hidden="true"></i>Não foi possível calcular insights agora.<br><button class="tool-btn" onclick="loadInsights(this)">Tentar novamente</button></div>';
+            } finally {
+                insightsBusy = false;
+                if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+            }
+        }
+        const INSIGHT_SAFETY = {
+            seguro: 'Seguro · sem perda de dados',
+            atencao: 'Atenção · conferir antes',
+            informativo: 'Informativo'
+        };
+        function renderInsights(d) {
+            const body = document.getElementById('insightsBody');
+            const sumEl = document.getElementById('insightsSummary');
+            document.getElementById('insightsAt').textContent = d.generatedAt ? 'atualizado às ' + new Date(d.generatedAt).toLocaleTimeString('pt-BR') : '';
+            const sum = d.summary || {};
+            const score = (typeof d.score === 'number') ? d.score : null;
+            if (sumEl) {
+                let h = '';
+                if (score !== null) {
+                    const sc = score >= 85 ? 'var(--green)' : score >= 60 ? 'var(--orange)' : 'var(--red)';
+                    h += 'Desempenho estimado: <b style="color:' + sc + '">' + score + '/100</b>';
+                }
+                if (sum.safeReclaimBytes > 0) h += (h ? ' · ' : '') + 'Liberável com segurança: <b>' + fmtBytes(sum.safeReclaimBytes) + '</b> (só caches, logs e temporários — nenhum arquivo seu)';
+                if (sum.attentionReclaimBytes > 0) h += (h ? ' · ' : '') + 'Outros <b>' + fmtBytes(sum.attentionReclaimBytes) + '</b> exigem conferir antes';
+                if (d.safetyNote) h += '<br>' + esc(d.safetyNote);
+                sumEl.innerHTML = h;
+                sumEl.hidden = !h;
+            }
+            const list = d.insights || [];
+            if (!list.length) {
+                body.innerHTML = '<div class="empty" style="padding:16px"><i class="fas fa-check-double" aria-hidden="true"></i>' +
+                    (score !== null && score >= 85
+                        ? 'Tudo tranquilo — desempenho próximo do ideal, sem gargalos detectados.'
+                        : 'Nenhum gargalo detectado no momento. Toque em Atualizar para recalcular.') + '</div>';
+                return;
+            }
+            body.innerHTML = list.map(i => {
+                const act = i.tab ? '<button class="tool-btn" onclick="showPanel(\'' + esc(i.tab) + '\')">' + esc(i.actionLabel || 'Abrir') + '</button>' : '';
+                let badges = '<span class="insight-badge ' + esc(i.safety || 'informativo') + '">' + esc(INSIGHT_SAFETY[i.safety] || INSIGHT_SAFETY.informativo) + '</span>';
+                if (i.impact === 'alto' || i.impact === 'medio') badges += '<span class="insight-badge informativo">Impacto ' + esc(i.impact) + '</span>';
+                if (i.gainBytes > 0) badges += '<span class="insight-badge gain">libera ~' + fmtBytes(i.gainBytes) + '</span>';
+                return '<div class="insight-row">' +
+                    '<i class="fas ' + (INSIGHT_ICON[i.level] || INSIGHT_ICON.info) + '" aria-hidden="true" style="color:' + (INSIGHT_COLOR[i.level] || INSIGHT_COLOR.info) + '"></i>' +
+                    '<div class="insight-txt"><div class="insight-title">' + esc(i.title) + '</div><div class="svc-detail">' + esc(i.detail) + '</div>' +
+                    '<div class="insight-badges">' + badges + '</div></div>' +
+                    act + '</div>';
+            }).join('');
+        }
+
+        function showPanel(id, el) {
+            const panel = document.getElementById(id);
+            if (!panel) return;
+            document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+            document.querySelectorAll('.main-tab').forEach(t => {
+                const on = t.id === 'tab-' + id;
+                t.classList.toggle('active', on);
+                t.setAttribute('aria-selected', on ? 'true' : 'false');
+                t.tabIndex = on ? 0 : -1;
+            });
+            panel.classList.add('active');
+            if (id === 'hardware' && !hwLoaded) loadHardware(true);
+            if (id === 'docker') { dockerSeen = true; if (!dockerLoaded) loadDocker(true); }
+            if (id === 'apps' && !appsLoaded) loadApps(true);
+            try { history.replaceState(null, '', '#' + id); } catch(e) {}
+        }
+
+        // Dashboard
+        async function loadSystem(force) {
+            if (!force && (!autoRefresh || document.hidden)) return;
+            try {
+                const r = await fetch('/api/system');
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                const d = await r.json();
+                if (d.error) throw new Error(d.error);
+                onLoadOk();
+                document.getElementById('osName').textContent = d.os || 'Linux';
+                document.getElementById('uptime').textContent = d.uptime || '--';
+                const cpuU = Number(d.cpu.usage) || 0;
+                document.getElementById('cpuUsage').textContent = cpuU.toFixed(1) + '%';
+                document.getElementById('cpuModel').textContent = (d.cpu.model || '--') + ' (' + (d.cpu.cores || 0) + ' cores)';
+                document.getElementById('cpuBar').style.width = Math.min(cpuU, 100) + '%'; document.getElementById('cpuBar').setAttribute('aria-valuenow', Math.round(cpuU));
+                const memP = Number(d.memory.percent) || 0;
+                document.getElementById('memUsage').textContent = memP.toFixed(1) + '%';
+                document.getElementById('memDetail').textContent = fmtMB(d.memory.used) + ' / ' + fmtMB(d.memory.total);
+                document.getElementById('memBar').style.width = Math.min(memP, 100) + '%'; document.getElementById('memBar').setAttribute('aria-valuenow', Math.round(memP));
+                const diskP = Number(d.disk.percent) || 0;
+                document.getElementById('diskUsage').textContent = diskP + '%';
+                document.getElementById('diskDetail').textContent = (d.disk.used||'?') + ' / ' + (d.disk.total||'?');
+                document.getElementById('diskBar').style.width = Math.min(diskP, 100) + '%'; document.getElementById('diskBar').setAttribute('aria-valuenow', Math.round(diskP));
+                pushHist(cpuHist, cpuU); pushHist(memHist, memP);
+                drawSpark('cpuSpark', cpuHist, '#3b82f6'); drawSpark('memSpark', memHist, '#22c55e');
+                document.getElementById('iHostname').textContent = d.hostname || '--';
+                document.getElementById('iKernel').textContent = d.kernel || '--';
+                document.getElementById('iCores').textContent = d.cpu.cores || '--';
+                document.getElementById('iLoad').textContent = (d.cpu.load1||0) + ' / ' + (d.cpu.load5||0) + ' / ' + (d.cpu.load15||0);
+                document.getElementById('iSwap').textContent = fmtMB(d.memory.swap_used) + ' / ' + fmtMB(d.memory.swap_total);
+                document.getElementById('iDate').textContent = d.date || '--';
+                document.getElementById('dTotal').textContent = d.disk.total || '--';
+                document.getElementById('dUsed').textContent = d.disk.used || '--';
+                document.getElementById('dAvail').textContent = d.disk.available || '--';
+                document.getElementById('dInodes').textContent = (d.disk.inode_used||'0') + ' / ' + (d.disk.inode_total||'0') + ' (' + (d.disk.inode_percent||0) + '%)';
+
+                // Card resumo de rede
+                const nets = d.network || [];
+                const totalRx = nets.reduce((s,i) => s + (i.rx_bytes||0), 0);
+                const totalTx = nets.reduce((s,i) => s + (i.tx_bytes||0), 0);
+                const totalRxPk = nets.reduce((s,i) => s + (i.rx_packets||0), 0);
+                const totalTxPk = nets.reduce((s,i) => s + (i.tx_packets||0), 0);
+                const totalRxErr = nets.reduce((s,i) => s + (i.rx_errors||0), 0);
+                const totalTxErr = nets.reduce((s,i) => s + (i.tx_errors||0), 0);
+                const totalTraffic = totalRx + totalTx;
+                const maxTraffic = 1073741824 * 10;
+                const netPct = Math.min((totalTraffic / maxTraffic) * 100, 100);
+                document.getElementById('netTotal').textContent = fmtBytes(totalTraffic);
+                document.getElementById('netDetail').textContent = 'RX: ' + fmtBytes(totalRx) + ' | TX: ' + fmtBytes(totalTx) + ' | ' + nets.filter(i=>i.state==='up').length + ' ativa(s)';
+                document.getElementById('netBar').style.width = netPct + '%'; document.getElementById('netBar').setAttribute('aria-valuenow', Math.round(netPct)); document.getElementById('netBar').setAttribute('aria-valuetext', fmtBytes(totalTraffic));
+
+                // Interfaces de rede
+                const netContainer = document.getElementById('netInterfaces');
+                netContainer.innerHTML = (d.network||[]).map(iface => {
+                    const up = iface.state === 'up';
+                    return '<div class="net-iface '+(up?'is-up':'is-down')+'">' +
+                        '<div class="net-iface-header">' +
+                            '<div class="net-iface-name"><span class="dot '+(up?'up':'down')+'"></span>'+esc(iface.name)+'</div>' +
+                            (iface.default ? '<span class="net-iface-badge">DEFAULT</span>' : '') +
+                        '</div>' +
+                        '<div class="net-iface-grid">' +
+                            '<span class="nk">IP</span><span class="nv">'+esc(iface.ip)+'</span>' +
+                            '<span class="nk">MAC</span><span class="nv">'+esc(iface.mac)+'</span>' +
+                            '<span class="nk">Estado</span><span class="nv">'+esc((iface.state || 'unknown').toUpperCase())+'</span>' +
+                            '<span class="nk">Velocidade</span><span class="nv">'+esc(iface.speed)+'</span>' +
+                            '<span class="nk">RX Bytes</span><span class="nv rx">'+fmtBytes(iface.rx_bytes)+'</span>' +
+                            '<span class="nk">TX Bytes</span><span class="nv tx">'+fmtBytes(iface.tx_bytes)+'</span>' +
+                            '<span class="nk">RX Pacotes</span><span class="nv rx">'+iface.rx_packets.toLocaleString()+'</span>' +
+                            '<span class="nk">TX Pacotes</span><span class="nv tx">'+iface.tx_packets.toLocaleString()+'</span>' +
+                            '<span class="nk">RX Erros</span><span class="nv">'+iface.rx_errors+'</span>' +
+                            '<span class="nk">TX Erros</span><span class="nv">'+iface.tx_errors+'</span>' +
+                            '<span class="nk">RX Drop</span><span class="nv">'+iface.rx_drop+'</span>' +
+                            '<span class="nk">TX Drop</span><span class="nv">'+iface.tx_drop+'</span>' +
+                        '</div>' +
+                    '</div>';
+                }).join('');
+
+                const cpuTbody = document.querySelector('#topCpuTable tbody');
+                cpuTbody.innerHTML = (d.top_cpu||[]).map(p => '<tr><td class="proc-pid">'+esc(p.pid)+'</td><td>'+esc(p.name)+'</td><td>'+esc(p.cpu)+'%</td><td>'+esc(p.mem)+'%</td></tr>').join('') || '<tr><td colspan="4" style="color:var(--muted)">Sem dados</td></tr>';
+                const memTbody = document.querySelector('#topMemTable tbody');
+                memTbody.innerHTML = (d.top_mem||[]).map(p => '<tr><td class="proc-pid">'+esc(p.pid)+'</td><td>'+esc(p.name)+'</td><td>'+esc(p.cpu)+'%</td><td>'+esc(p.mem)+'%</td></tr>').join('') || '<tr><td colspan="4" style="color:var(--muted)">Sem dados</td></tr>';
+            } catch(e) { onLoadFail('Dashboard', e); }
+        }
+
+        // Services
+        async function loadServices(force) {
+            if (!force && (!autoRefresh || document.hidden)) return;
+            try {
+                const r = await fetch('/api/list');
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                const data = await r.json();
+                if (data.error) throw new Error(data.error);
+                svcData = { listening: data.listening || [], systemd: data.systemd || [] };
+                const sig = JSON.stringify(svcData);
+                const unchanged = svcLoaded && sig === lastSvcSig;
+                lastSvcSig = sig; svcLoaded = true;
+                document.getElementById('sTotal').textContent = svcData.listening.length + svcData.systemd.length;
+                document.getElementById('sPort').textContent = svcData.listening.length;
+                document.getElementById('sActive').textContent = svcData.systemd.filter(s => s.status === 'active').length;
+                document.getElementById('sSvc').textContent = svcData.systemd.length;
+                onLoadOk();
+                if (!unchanged) renderServices();
+            } catch(e) {
+                onLoadFail('Serviços', e);
+                if (!svcLoaded) document.getElementById('svcList').innerHTML = '<div class="empty"><i class="fas fa-exclamation-circle" aria-hidden="true"></i>Erro ao carregar serviços.<br><button class="tool-btn" onclick="loadServices(true)">Tentar novamente</button></div>';
+            }
+        }
+
+        function isWeb(s) {
+            if (s.name && WEB_NAMES.test(s.name)) return true;
+            if (s.port && WEB_PORTS.has(s.port)) return true;
+            if (s.desc && WEB_NAMES.test(s.desc)) return true;
+            return false;
+        }
+
+        function getIcon(name) {
+            if (/nginx|apache|httpd|caddy|traefik|haproxy|server/i.test(name)) return SVG.server;
+            if (/node|express|next|react|vue|angular/i.test(name)) return SVG.node;
+            if (/uvicorn|gunicorn|flask|django|fastapi|python|pip|puma/i.test(name)) return SVG.python;
+            if (/docker|podman|container/i.test(name)) return SVG.docker;
+            return SVG.cube;
+        }
+
+        // Selo de escopo: quem é o dono do processo/serviço/app (usuário atual x sistema).
+        function scopeBadge(scope) {
+            if (scope === 'system') return '<span class="scope-badge system" title="Serviço/processo do sistema"><i class="fas fa-server" aria-hidden="true"></i> Sistema</span>';
+            if (scope === 'user') return '<span class="scope-badge user" title="Serviço/processo do usuário atual"><i class="fas fa-user" aria-hidden="true"></i> Usuário</span>';
+            return '';
+        }
+
+        function renderServices() {
+            const q = document.getElementById('search').value.toLowerCase();
+            let items = [];
+            if (svcTab === 'all' || svcTab === 'port') {
+                svcData.listening.filter(s => showAllSvc || isWeb(s)).forEach(s => {
+                    if (q && !s.name.toLowerCase().includes(q) && !s.port.includes(q)) return;
+                    items.push({ order: parseInt(s.port)||0, html: `
+                        <div class="svc type-port">
+                            <div class="svc-top"><div class="svc-info">
+                                <div class="svc-icon port">${getIcon(s.name)}</div>
+                                <div><div class="svc-name">${esc(s.name)}${scopeBadge(s.scope)}</div><div class="svc-detail"><code>${esc(s.addr)}</code> PID: ${Number(s.pid) > 0 ? esc(s.pid) : '—'}${s.owner ? ' · ' + esc(s.owner) : ''}${s.identifiedBy === 'port' ? ' · identificado pela porta' : ''}${s.identifiedBy === 'unknown' ? ' · não identificado (requer privilégio)' : ''}</div></div>
+                            </div><span class="badge b-listen"><i class="fas fa-signal"></i> Porta ${s.port}</span></div>
+                            <div class="btns">
+                                <button class="btn b-kill" onclick="killPid(${s.pid}, this)"${Number(s.pid) > 0 ? '' : ' disabled title="Sem PID visível para o usuário atual"'}><i class="fas fa-skull-crossbones"></i> Matar</button>
+                                <button class="btn b-restart" onclick="restartPort(${s.pid}, this)"${Number(s.pid) > 0 ? '' : ' disabled title="Sem PID visível para o usuário atual"'}><i class="fas fa-power-off" aria-hidden="true"></i> Encerrar</button>
+                            </div>
+                        </div>`
+                    });
+                });
+            }
+            if (svcTab === 'all' || svcTab === 'systemd') {
+                svcData.systemd.filter(s => showAllSvc || isWeb(s)).forEach(s => {
+                    if (q && !s.name.toLowerCase().includes(q)) return;
+                    const bc = s.status === 'active' ? 'b-active' : 'b-inactive';
+                    items.push({ order: 1000, html: `
+                        <div class="svc type-systemd">
+                            <div class="svc-top"><div class="svc-info">
+                                <div class="svc-icon svc">${getIcon(s.name)}</div>
+                                <div><div class="svc-name">${esc(s.name)}${scopeBadge(s.scope)}</div><div class="svc-detail">${esc(s.desc)}${s.owner ? ' · ' + esc(s.owner) : ''}</div></div>
+                            </div><span class="badge ${bc}"><i class="fas ${s.status==='active'?'fa-check':'fa-times'}"></i> ${s.status}</span></div>
+                            <div class="btns">
+                                <button class="btn b-start" onclick="ctrl('${s.name}','start',this,'${esc(s.scope || 'system')}')" ${s.status==='active'?'disabled':''}><i class="fas fa-play"></i> Iniciar</button>
+                                <button class="btn b-stop" onclick="ctrl('${s.name}','stop',this,'${esc(s.scope || 'system')}')" ${s.status!=='active'?'disabled':''}><i class="fas fa-stop"></i> Parar</button>
+                                <button class="btn b-restart" onclick="ctrl('${s.name}','restart',this,'${esc(s.scope || 'system')}')"><i class="fas fa-redo"></i> Reiniciar</button>
+                            </div>
+                        </div>`
+                    });
+                });
+            }
+            items.sort((a,b)=>a.order-b.order);
+            const listEl = document.getElementById('svcList');
+            const countEl = document.getElementById('svcCount');
+            if (!items.length) {
+                countEl.textContent = '';
+                if (!svcLoaded) { listEl.innerHTML = scanLoader('Carregando serviços…'); return; }
+                if (q) { listEl.innerHTML = '<div class="empty"><i class="fas fa-search" aria-hidden="true"></i>Nada encontrado para “' + esc(q) + '”.<br><button class="tool-btn" onclick="clearSearch()">Limpar busca</button></div>'; return; }
+                if (!showAllSvc && (svcData.listening.length || svcData.systemd.length)) { listEl.innerHTML = '<div class="empty"><i class="fas fa-filter" aria-hidden="true"></i>Nenhum serviço web em execução — os demais itens estão ocultos pelo filtro.<br><button class="tool-btn" onclick="document.getElementById(\'showAllSvc\').click()">Mostrar todos os itens</button></div>'; return; }
+                listEl.innerHTML = '<div class="empty"><i class="fas fa-inbox" aria-hidden="true"></i>Nada em execução no momento</div>';
+                return;
+            }
+            countEl.textContent = items.length + (items.length === 1 ? ' item exibido' : ' itens exibidos') + (q ? ' para “' + q + '”' : '');
+            listEl.innerHTML = items.map(i=>i.html).join('');
+        }
+
+        function setTab(t, el) { svcTab = t; document.querySelectorAll('#svcTabs .tab').forEach(b=>{ b.classList.toggle('active', b===el); b.setAttribute('aria-selected', b===el?'true':'false'); }); renderServices(); }
+
+        // ---- status da pagina (conexao, banner, ultima atualizacao) ----
+        function setConn(on) {
+            document.getElementById('connDot').className = 'conn-dot' + (on ? '' : ' off');
+            document.getElementById('connText').textContent = on ? 'Ao vivo' : 'Offline';
+        }
+        function onLoadOk() {
+            setConn(true);
+            document.getElementById('errorBanner').hidden = true;
+            document.getElementById('lastUpdated').textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR') + (autoRefresh ? '' : ' (pausado)');
+        }
+        function onLoadFail(label, e) {
+            console.error('load' + label + ' error:', e);
+            setConn(false);
+            document.getElementById('bannerMsg').textContent = 'Não foi possível carregar ' + label + ' (' + e.message + '). Os dados em tela podem estar desatualizados.';
+            document.getElementById('errorBanner').hidden = false;
+        }
+        function toggleAuto() {
+            autoRefresh = !autoRefresh;
+            const b = document.getElementById('pauseBtn');
+            b.setAttribute('aria-pressed', String(!autoRefresh));
+            b.innerHTML = autoRefresh ? '<i class="fas fa-pause" aria-hidden="true"></i> Pausar atualização' : '<i class="fas fa-play" aria-hidden="true"></i> Retomar atualização';
+            if (autoRefresh) refreshAll();
+        }
+        function refreshAll() {
+            loadSystem(true);
+            loadServices(true);
+            if (hwLoaded) loadHardware(true);
+            if (dockerSeen) loadDocker(true);
+            if (appsLoaded) loadApps(true);
+        }
+
+        // ---- modal de confirmacao (substitui o confirm() nativo) ----
+        function openConfirm(title, bodyHtml, okLabel) {
+            return new Promise(resolve => {
+                confirmResolve = resolve;
+                lastFocus = document.activeElement;
+                document.getElementById('confirmTitleText').textContent = title;
+                document.getElementById('confirmBody').innerHTML = bodyHtml;
+                document.getElementById('confirmOk').textContent = okLabel || 'Confirmar';
+                document.getElementById('confirmOverlay').hidden = false;
+                document.getElementById('confirmCancel').focus();
+            });
+        }
+        function closeConfirm(v) {
+            document.getElementById('confirmOverlay').hidden = true;
+            if (confirmResolve) { confirmResolve(v); confirmResolve = null; }
+            if (lastFocus && lastFocus.focus) lastFocus.focus();
+        }
+        document.getElementById('confirmCancel').addEventListener('click', () => closeConfirm(false));
+        document.getElementById('confirmOk').addEventListener('click', () => closeConfirm(true));
+        document.getElementById('confirmOverlay').addEventListener('click', e => { if (e.target.id === 'confirmOverlay') closeConfirm(false); });
+
+        // ---- acoes (busca/servicos) com estado ocupado e erro tratado ----
+        function onSearchInput() {
+            document.getElementById('searchClear').hidden = !document.getElementById('search').value;
+            renderServices();
+        }
+        function clearSearch() {
+            const input = document.getElementById('search');
+            input.value = '';
+            document.getElementById('searchClear').hidden = true;
+            renderServices();
+            input.focus();
+        }
+        function toggleShowAll(v) { showAllSvc = v; renderServices(); }
+
+        async function runAction(btn, url, body) {
+            const oldHtml = btn ? btn.innerHTML : null;
+            if (btn) { btn.disabled = true; btn.innerHTML = gearsLoader('Aguardando…'); }
+            try {
+                const r = await fetch(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
+                const res = await r.json().catch(() => ({ success: false, message: 'Resposta inválida do servidor (HTTP ' + r.status + ')' }));
+                toast(res.message || (res.success ? 'Concluído' : 'Erro na operação'), !!res.success);
+            } catch(e) {
+                toast('Erro de conexão: ' + e.message, false);
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+            }
+            setTimeout(() => loadServices(true), 1200);
+        }
+
+        async function ctrl(name, action, btn, scope){
+            const labels = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar' };
+            if (action !== 'start') {
+                const verb = action === 'stop' ? 'parar' : 'reiniciar';
+                const extra = action === 'stop' ? '<br>O serviço ficará parado até ser iniciado novamente.' : '';
+                const ok = await openConfirm(labels[action] + ' serviço', 'Confirmar ' + verb + ' o serviço <code>' + esc(name) + '</code>?' + extra, labels[action]);
+                if (!ok) return;
+            }
+            await runAction(btn, '/api/control', { action: action, service: name, scope: scope === 'user' ? 'user' : 'system' });
+        }
+
+        async function killPid(pid, btn) {
+            const svc = (svcData.listening || []).find(x => String(x.pid) === String(pid));
+            const rotulo = svc ? '<code>' + esc(svc.name) + '</code> (PID ' + esc(svc.pid) + ', porta ' + esc(svc.port) + ')' : 'o processo <code>PID ' + esc(pid) + '</code>';
+            const ok = await openConfirm('Encerrar processo', 'Encerrar ' + rotulo + '?<br>Ele será finalizado imediatamente e não será religado automaticamente.', 'Encerrar');
+            if (!ok) return;
+            await runAction(btn, '/api/kill', { pid: pid });
+        }
+
+        async function restartPort(pid, btn) {
+            const svc = (svcData.listening || []).find(x => String(x.pid) === String(pid));
+            const rotulo = svc ? '<code>' + esc(svc.name) + '</code> (PID ' + esc(svc.pid) + ', porta ' + esc(svc.port) + ')' : 'o processo <code>PID ' + esc(pid) + '</code>';
+            const ok = await openConfirm('Encerrar processo da porta', 'Encerrar ' + rotulo + '?<br>Esta ação apenas finaliza o processo — ele <b>não</b> será religado automaticamente. Religue pelo terminal ou pelo serviço correspondente se necessário.', 'Encerrar');
+            if (!ok) return;
+            await runAction(btn, '/api/restart-port', { pid: pid });
+        }
+
+        function toast(msg, ok) {
+            const d = document.createElement('div');
+            d.className = 'toast ' + (ok ? 'ok' : 'err');
+            d.setAttribute('role', ok ? 'status' : 'alert');
+            const icon = document.createElement('i');
+            icon.className = 'fas fa-' + (ok ? 'check-circle' : 'exclamation-circle');
+            icon.setAttribute('aria-hidden', 'true');
+            const txt = document.createElement('span');
+            txt.textContent = msg;
+            const x = document.createElement('button');
+            x.className = 'toast-close';
+            x.textContent = '×';
+            x.setAttribute('aria-label', 'Fechar notificação');
+            x.onclick = () => d.remove();
+            d.append(icon, txt, x);
+            document.body.appendChild(d);
+            setTimeout(() => d.remove(), 4000);
+        }
+
+        // ---- Docker ----
+        async function loadDocker(force) {
+            if (!force && (!autoRefresh || document.hidden || !dockerSeen)) return;
+            try {
+                const r = await fetch('/api/docker');
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                const d = await r.json();
+                if (d.available === false) {
+                    // daemon parado é estado esperado — não é falha de conexão
+                    if (!dockerLoaded) {
+                        document.getElementById('dockerList').innerHTML = '<div class="empty"><i class="fas fa-cube" aria-hidden="true"></i>Docker não está rodando no momento.<br><span style="font-size:.85em">Inicie o daemon do Docker (no Linux: <code>sudo systemctl start docker</code>; no Windows: abra o Docker Desktop) — esta aba se atualiza sozinha assim que ele subir.</span><br><button class="tool-btn" onclick="loadDocker(true)">Tentar novamente</button></div>';
+                    }
+                    return;
+                }
+                onLoadOk();
+                const list = d.containers || [];
+                const sig = JSON.stringify(list);
+                const unchanged = dockerLoaded && sig === lastDockerSig;
+                lastDockerSig = sig;
+                dockerLoaded = true;
+                const running = list.filter(c => (c.State || '').toLowerCase() === 'running').length;
+                document.getElementById('dRun').textContent = running;
+                document.getElementById('dStop').textContent = list.length - running;
+                document.getElementById('dTotC').textContent = list.length;
+                if (!unchanged) renderDockerList(list);
+            } catch(e) {
+                onLoadFail('Docker', e);
+                if (!dockerLoaded) {
+                    document.getElementById('dockerList').innerHTML = '<div class="empty"><i class="fas fa-exclamation-circle" aria-hidden="true"></i>Erro ao carregar containers: ' + esc(e.message) + '<br><button class="tool-btn" onclick="loadDocker(true)">Tentar novamente</button></div>';
+                }
+            }
+        }
+        function renderDockerList(list) {
+            const el = document.getElementById('dockerList');
+            if (!list.length) { el.innerHTML = '<div class="empty"><i class="fas fa-inbox" aria-hidden="true"></i>Nenhum container criado neste host</div>'; return; }
+            el.innerHTML = list.map((c, i) => {
+                const name = String(c.Names || c.ID || '').replace(/^\//, '');
+                const state = String(c.State || '').toLowerCase();
+                const running = state === 'running';
+                const badge = running ? '<span class="badge b-active"><span class="dot-run" aria-hidden="true"></span>Rodando</span>'
+                    : state === 'created' ? '<span class="badge b-listen">Criado</span>'
+                    : '<span class="badge b-inactive"><i class="fas fa-times" aria-hidden="true"></i> Parado</span>';
+                return '<div class="svc type-systemd' + (running ? ' is-running' : '') + ' anim-in" style="animation-delay:' + Math.min(i * 35, 350) + 'ms">' +
+                    '<div class="svc-top"><div class="svc-info">' +
+                        '<div class="svc-icon svc">' + getIcon(name) + '</div>' +
+                        '<div><div class="svc-name">' + esc(name) + '</div><div class="svc-detail">' + esc(c.Image || '') + ' · <code>' + esc(c.Ports || 'sem portas publicadas') + '</code></div><div class="svc-detail">' + esc(c.Status || '') + '</div></div>' +
+                    '</div>' + badge + '</div>' +
+                    '<div class="btns">' +
+                        '<button class="btn b-start" onclick="dockerCtrl(\'' + esc(name) + '\',\'start\',this)"' + (running ? ' disabled' : '') + '><i class="fas fa-play" aria-hidden="true"></i> Iniciar</button>' +
+                        '<button class="btn b-stop" onclick="dockerCtrl(\'' + esc(name) + '\',\'stop\',this)"' + (running ? '' : ' disabled') + '><i class="fas fa-stop" aria-hidden="true"></i> Parar</button>' +
+                        '<button class="btn b-restart" onclick="dockerCtrl(\'' + esc(name) + '\',\'restart\',this)"><i class="fas fa-redo" aria-hidden="true"></i> Reiniciar</button>' +
+                    '</div></div>';
+            }).join('');
+        }
+        async function dockerCtrl(container, action, btn) {
+            const labels = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar' };
+            if (action !== 'start') {
+                const verb = action === 'stop' ? 'parar' : 'reiniciar';
+                const extra = action === 'stop' ? '<br>O container ficará parado até ser iniciado novamente.' : '';
+                const ok = await openConfirm(labels[action] + ' container', 'Confirmar ' + verb + ' o container <code>' + esc(container) + '</code>?' + extra, labels[action]);
+                if (!ok) return;
+            }
+            const oldHtml = btn ? btn.innerHTML : null;
+            if (btn) { btn.disabled = true; btn.innerHTML = gearsLoader('Aguardando…'); }
+            try {
+                const r = await fetch('/api/docker-control', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ action: action, container: container }) });
+                const res = await r.json().catch(() => ({ success: false, message: 'Resposta inválida do servidor (HTTP ' + r.status + ')' }));
+                toast(res.message || (res.success ? 'Concluído' : 'Erro na operação'), !!res.success);
+            } catch(e) {
+                toast('Erro de conexão: ' + e.message, false);
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+            }
+            setTimeout(() => loadDocker(true), 1200);
+        }
+
+        // ---- Apps (diretório de projetos) ----
+        async function loadApps(force) {
+            if (!force && (!autoRefresh || document.hidden || !appsLoaded)) return;
+            if (appsBusy) return;
+            try {
+                const r = await fetch('/api/apps');
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                const d = await r.json();
+                if (d.error && !(d.apps || []).length) throw new Error(d.error);
+                onLoadOk();
+                appsLoaded = true;
+                appsData = d.apps || [];
+                appsDir = d.dir || '';
+                const sig = JSON.stringify(appsData);
+                const unchanged = appsData.length > 0 && sig === lastAppsSig;
+                lastAppsSig = sig;
+                if (!unchanged) renderApps(true);
+            } catch(e) {
+                onLoadFail('Apps', e);
+                if (!appsLoaded) document.getElementById('appsList').innerHTML = '<div class="empty"><i class="fas fa-exclamation-circle" aria-hidden="true"></i>Erro ao carregar aplicativos: ' + esc(e.message) + '<br><button class="tool-btn" onclick="loadApps(true)">Tentar novamente</button></div>';
+            }
+        }
+
+        function clearAppSearch() {
+            const input = document.getElementById('appSearch');
+            input.value = '';
+            document.getElementById('appSearchClear').hidden = true;
+            renderApps();
+            input.focus();
+        }
+
+        function renderApps(animate) {
+            const q = (document.getElementById('appSearch').value || '').toLowerCase();
+            document.getElementById('appSearchClear').hidden = !q;
+            const list = appsData.filter(a => {
+                if (appFilter === 'running' && !a.running) return false;
+                if (appFilter === 'stopped' && a.running) return false;
+                return !q ||
+                    String(a.label || '').toLowerCase().includes(q) ||
+                    String(a.name || '').toLowerCase().includes(q) ||
+                    String(a.path || '').toLowerCase().includes(q) ||
+                    String(a.typeLabel || '').toLowerCase().includes(q) ||
+                    String(a.port || '').includes(q);
+            });
+            // rodando primeiro, depois alfabético
+            list.sort((x, y) => (x.running === y.running ? 0 : x.running ? -1 : 1) ||
+                String(x.label || x.name).localeCompare(String(y.label || y.name)));
+
+            const running = appsData.filter(a => a.running).length;
+            document.getElementById('aRun').textContent = appsLoaded ? running : '–';
+            document.getElementById('aStop').textContent = appsLoaded ? appsData.length - running : '–';
+            document.getElementById('aTot').textContent = appsLoaded ? appsData.length : '–';
+
+            const el = document.getElementById('appsList');
+            const countEl = document.getElementById('appsCount');
+
+            if (!appsLoaded) { countEl.textContent = ''; return; }
+            if (!appsData.length) {
+                countEl.textContent = '';
+                el.innerHTML = '<div class="empty"><i class="fas fa-folder-open" aria-hidden="true"></i>Nenhum aplicativo encontrado em <code>' + esc(appsDir || '—') + '</code></div>';
+                return;
+            }
+            if (!list.length) {
+                countEl.textContent = '';
+                if (q) {
+                    el.innerHTML = '<div class="empty"><i class="fas fa-search" aria-hidden="true"></i>Nada encontrado para “' + esc(q) + '”.<br><button class="tool-btn" onclick="clearAppSearch()">Limpar busca</button></div>';
+                } else if (appFilter !== 'all') {
+                    const msg = appFilter === 'running' ? 'Nenhum aplicativo rodando no momento' : 'Nenhum aplicativo parado — todos estão rodando';
+                    el.innerHTML = '<div class="empty"><i class="fas fa-filter" aria-hidden="true"></i>' + msg + '.<br><button class="tool-btn" onclick="resetAppFilter()">Mostrar todos</button></div>';
+                } else {
+                    el.innerHTML = '<div class="empty"><i class="fas fa-inbox" aria-hidden="true"></i>Nada por aqui</div>';
+                }
+                return;
+            }
+
+            countEl.textContent = list.length + (list.length === 1 ? ' aplicativo exibido' : ' aplicativos exibidos') +
+                (q ? ' para “' + q + '”' : '') + (appFilter !== 'all' ? ' (' + (appFilter === 'running' ? 'rodando' : 'parados') + ')' : '') + ' · em ' + appsDir;
+
+            el.innerHTML = list.map((a, i) => {
+                const badge = a.running
+                    ? '<span class="badge b-active"><span class="dot-run" aria-hidden="true"></span>Rodando</span>'
+                    : a.start
+                        ? '<span class="badge b-inactive"><i class="fas fa-times" aria-hidden="true"></i> Parado</span>'
+                        : '<span class="badge b-listen">Sem comando</span>';
+                const detail1 = esc(a.path) + ' · ' + esc(a.typeLabel || a.type || '') + (a.port ? ' · porta ' + esc(a.port) : '') + (a.units && a.units.length ? ' · serviço ' + esc(a.units[0]) : '') + (a.running && a.pid ? ' · PID ' + esc(a.pid) : '');
+                let detail2 = a.running
+                    ? 'Detectado via ' + esc(a.status || 'ativo')
+                    : (a.start ? 'Parado — pronto para iniciar' : 'Nenhum comando de inicialização (defina "start" em apps.json)');
+                if (a.depsMissing) detail2 += ' · <span style="color:var(--orange)">dependências não instaladas</span>';
+                const openBtn = a.url
+                    ? '<a class="btn b-open" href="' + esc(a.url) + '" target="_blank" rel="noopener"><i class="fas fa-external-link-alt" aria-hidden="true"></i> Abrir</a>' +
+                      '<button class="btn b-copy" data-url="' + esc(a.url) + '" onclick="copyUrl(this)" title="Copiar URL" aria-label="Copiar URL de ' + esc(a.label || a.name) + '"><i class="fas fa-copy" aria-hidden="true"></i></button>'
+                    : '';
+                const animCls = animate ? ' anim-in' : '';
+                const animStyle = animate ? ' style="animation-delay:' + Math.min(i * 35, 350) + 'ms"' : '';
+                return '<div class="svc type-app' + (a.running ? ' is-running' : '') + animCls + '"' + animStyle + '>' +
+                    '<div class="svc-top"><div class="svc-info">' +
+                        '<div class="svc-icon app">' + getIcon((a.type || '') + ' ' + (a.name || '')) + '</div>' +
+                        '<div><div class="svc-name">' + esc(a.label || a.name) + '</div><div class="svc-detail">' + detail1 + '</div><div class="svc-detail">' + detail2 + '</div></div>' +
+                    '</div>' + scopeBadge(a.scope) + badge + '</div>' +
+                    '<div class="btns">' + openBtn +
+                        '<button class="btn b-start" onclick="appsCtrl(\'' + esc(a.id) + '\',\'start\',this,\'' + esc(a.label || a.name) + '\')" ' + (a.running || !a.start ? 'disabled' : '') + '><i class="fas fa-play" aria-hidden="true"></i> Iniciar</button>' +
+                        '<button class="btn b-stop" onclick="appsCtrl(\'' + esc(a.id) + '\',\'stop\',this,\'' + esc(a.label || a.name) + '\')" ' + (a.running ? '' : 'disabled') + '><i class="fas fa-stop" aria-hidden="true"></i> Parar</button>' +
+                        '<button class="btn b-restart" onclick="appsCtrl(\'' + esc(a.id) + '\',\'restart\',this,\'' + esc(a.label || a.name) + '\')" ' + (a.running ? '' : 'disabled') + '><i class="fas fa-redo" aria-hidden="true"></i> Reiniciar</button>' +
+                    '</div></div>';
+            }).join('');
+        }
+
+        function setAppFilter(f, el) {
+            appFilter = f;
+            document.querySelectorAll('#appFilterTabs .tab').forEach(b => {
+                const on = b === el;
+                b.classList.toggle('active', on);
+                b.setAttribute('aria-selected', on ? 'true' : 'false');
+            });
+            renderApps(true);
+        }
+        function resetAppFilter() {
+            appFilter = 'all';
+            document.querySelectorAll('#appFilterTabs .tab').forEach((b, i) => {
+                const on = i === 0;
+                b.classList.toggle('active', on);
+                b.setAttribute('aria-selected', on ? 'true' : 'false');
+            });
+            renderApps(true);
+        }
+        function copyUrl(btn) {
+            const url = btn.getAttribute('data-url') || '';
+            const done = () => toast('URL copiada: ' + url, true);
+            const fallback = () => {
+                const ta = document.createElement('textarea');
+                ta.value = url;
+                ta.style.position = 'fixed'; ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand('copy'); done(); }
+                catch(e) { toast('Não foi possível copiar a URL', false); }
+                ta.remove();
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(url).then(done).catch(fallback);
+            } else fallback();
+        }
+
+        async function appsCtrl(id, action, btn, label) {
+            const labels = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar' };
+            if (action !== 'start') {
+                const verb = action === 'stop' ? 'parar' : 'reiniciar';
+                const extra = action === 'stop'
+                    ? '<br>Todos os processos dependentes (workers, subprocessos) serão encerrados. O aplicativo ficará parado até ser iniciado novamente.'
+                    : '<br>Os processos atuais serão encerrados e o aplicativo reiniciado (dependências reinstaladas se necessário).';
+                const ok = await openConfirm(labels[action] + ' aplicativo', 'Confirmar ' + verb + ' <code>' + esc(label) + '</code>?' + extra, labels[action]);
+                if (!ok) return;
+            }
+            const oldHtml = btn ? btn.innerHTML : null;
+            if (btn) { btn.disabled = true; btn.innerHTML = gearsLoader('Aguardando…'); }
+            appsBusy = true;
+            try {
+                const r = await fetch('/api/apps-control', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: id, action: action }) });
+                const res = await r.json().catch(() => ({ success: false, message: 'Resposta inválida do servidor (HTTP ' + r.status + ')' }));
+                toast(res.message || (res.success ? 'Concluído' : 'Erro na operação'), !!res.success);
+            } catch(e) {
+                toast('Erro de conexão: ' + e.message, false);
+            } finally {
+                appsBusy = false;
+                if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+            }
+            setTimeout(() => loadApps(true), 1500);
+        }
+
+        // ---- Otimizar (memória e disco) ----
+        let optData = null, optScanBusy = false, optFreeBytes = 0;
+
+        function optInfo(k, v) { return '<div class="info-item"><span class="k">' + esc(k) + '</span><span class="v">' + esc(v) + '</span></div>'; }
+
+        function optBtnHtml(a) {
+            const isDel = a.type === 'file' || a.type === 'dup';
+            const cls = isDel ? 'b-kill' : 'b-start';
+            const label = isDel ? 'Excluir' : 'Limpar';
+            const icon = isDel ? 'fa-trash' : 'fa-broom';
+            return '<button class="btn ' + cls + ' opt-act" data-type="' + esc(a.type) + '" data-target="' + esc(a.target || '') + '" data-label="' + esc(a.label || a.target || a.type) + '" data-bytes="' + (a.bytes || 0) + '" onclick="optAct(this)"><i class="fas ' + icon + '" aria-hidden="true"></i> ' + label + '</button>';
+        }
+
+        async function scanOptimize(force) {
+            if (optScanBusy) return;
+            optScanBusy = true;
+            const btn = document.getElementById('optScanBtn');
+            const oldHtml = btn ? btn.innerHTML : null;
+            if (btn) { btn.disabled = true; btn.innerHTML = gearsLoader('Analisando…'); }
+            const body = document.getElementById('optBody');
+            if (!optData) body.innerHTML = scanLoader('Analisando memória e disco… (pode levar alguns segundos)');
+            try {
+                const r = await fetch('/api/optimize/scan');
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                const d = await r.json();
+                if (d.error) throw new Error(d.error);
+                optData = d;
+                onLoadOk();
+                renderOptimize();
+            } catch(e) {
+                onLoadFail('Otimizar', e);
+                body.innerHTML = '<div class="empty"><i class="fas fa-exclamation-circle" aria-hidden="true"></i>Erro ao analisar: ' + esc(e.message) + '<br><button class="tool-btn" onclick="scanOptimize(true)">Tentar novamente</button></div>';
+            } finally {
+                optScanBusy = false;
+                if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+            }
+        }
+
+        function renderOptimize() {
+            const d = optData; if (!d) return;
+            const mem = d.mem || {};
+            document.getElementById('oAvail').textContent = fmtBytes(mem.available || 0);
+            document.getElementById('oCache').textContent = fmtBytes(mem.cached || 0);
+            const actionableBytes = (d.categories || []).filter(c => c.actionable).reduce((s, c) => s + (c.bytes || 0), 0);
+            document.getElementById('oFree').textContent = fmtBytes(actionableBytes);
+            optFreeBytes = actionableBytes;
+
+            let h = '';
+            h += '<div class="info-card" style="margin-bottom:14px">' +
+                '<div class="info-title"><i class="fas fa-memory" aria-hidden="true"></i> Memória do sistema</div>' +
+                '<div class="info-grid">' +
+                    optInfo('Total', fmtBytes(mem.total)) +
+                    optInfo('Disponível', fmtBytes(mem.available)) +
+                    optInfo('Cache (páginas)', fmtBytes(mem.cached)) +
+                    optInfo('Buffers', fmtBytes(mem.buffers)) +
+                    optInfo('Swap livre', fmtBytes(mem.swapFree) + ' / ' + fmtBytes(mem.swapTotal)) +
+                    optInfo('Processos zumbis', String(d.zombies || 0)) +
+                '</div>' +
+                '<div style="margin-top:12px"><button class="tool-btn" onclick="freeMemCache(this)"><i class="fas fa-sync-alt" aria-hidden="true"></i> Liberar cache do sistema</button></div>' +
+                '<p class="svc-count" style="margin-top:8px">Encerrar um processo libera a RAM dele na hora. Largar o cache do sistema exige sudo — o botão roda o sync e, sem senha, mostra o comando exato.</p>' +
+                ((d.topMemory && d.topMemory.length)
+                    ? '<div class="table-wrap" style="margin-top:6px"><table class="proc-table"><thead><tr><th>PID</th><th>Processo</th><th>Memória</th><th>Ação</th></tr></thead><tbody>' +
+                      d.topMemory.map(p => '<tr><td class="proc-pid">' + esc(p.pid) + '</td><td>' + esc(p.name) + '</td><td>' + fmtBytes(p.rss) + '</td><td>' +
+                          (p.mine
+                              ? '<button class="btn b-stop" data-type="killPid" data-target="' + p.pid + '" data-label="' + esc(p.name) + ' (PID ' + p.pid + ')" data-bytes="' + p.rss + '" onclick="optAct(this)"><i class="fas fa-power-off" aria-hidden="true"></i> Encerrar</button>'
+                              : '<span class="badge b-listen">outro usuário</span>') +
+                          '</td></tr>').join('') +
+                      '</tbody></table></div>'
+                    : '') +
+                '</div>';
+
+            h += '<div class="info-card" style="margin-bottom:14px"><div class="info-title"><i class="fas fa-broom" aria-hidden="true"></i> Limpeza de disco</div>';
+            if (!(d.categories || []).length) {
+                h += '<div class="empty"><i class="fas fa-check-double" aria-hidden="true"></i>Nada limpável encontrado.</div>';
+            } else {
+                for (const c of d.categories) {
+                    h += '<div class="opt-cat">' +
+                        '<div class="opt-cat-head">' +
+                        (c.items ? '' : (c.actionable
+                            ? optBtnHtml({ type: c.action, label: c.label, bytes: c.bytes })
+                            : '<i class="fas fa-lock" aria-hidden="true" style="color:var(--muted)" title="Requer sudo"></i>')) +
+                        '<span class="opt-cat-label">' + esc(c.label) + '</span>' +
+                        '<span class="opt-cat-bytes" data-bytes="' + (c.bytes || 0) + '">' + fmtBytes(c.bytes || 0) + (c.count ? ' · ' + c.count + ' arquivo(s)' : '') + '</span>' +
+                        '</div>' +
+                        '<div class="svc-detail" style="margin:2px 0 6px 26px">' + esc(c.detail || '') + (c.command ? '<br><code>' + esc(c.command) + '</code>' : '') + '</div>';
+                    if (c.items) {
+                        for (const it of c.items) {
+                            h += '<div class="opt-item"><span>' + esc(it.label) + '</span><span class="opt-cat-bytes">' + fmtBytes(it.bytes || 0) + '</span>' + optBtnHtml(it) + '</div>';
+                        }
+                    }
+                    h += '</div>';
+                }
+            }
+            h += '</div>';
+
+            if ((d.bigFiles || []).length) {
+                h += '<div class="info-card" style="margin-bottom:14px"><div class="info-title"><i class="fas fa-file-archive" aria-hidden="true"></i> Arquivos grandes (≥ 100 MB)</div>';
+                for (const f of d.bigFiles) {
+                    h += '<div class="opt-item"><span class="opt-path">' + esc(f.path) + '</span><span class="opt-cat-bytes">' + fmtBytes(f.size) + '</span>' + optBtnHtml({ type: 'file', target: f.path, label: f.path, bytes: f.size }) + '</div>';
+                }
+                h += '</div>';
+            }
+
+            if ((d.duplicates || []).length) {
+                h += '<div class="info-card" style="margin-bottom:14px"><div class="info-title"><i class="fas fa-copy" aria-hidden="true"></i> Arquivos duplicados</div>' +
+                    '<p class="svc-count">A primeira cópia de cada grupo é mantida; as demais têm botão Excluir individual.</p>';
+                for (const g of d.duplicates) {
+                    h += '<div class="opt-cat"><div class="opt-cat-head"><span class="opt-cat-label">' + g.paths.length + ' arquivos × ' + fmtBytes(g.size) + '</span><span class="opt-cat-bytes" data-bytes="' + (g.size * (g.paths.length - 1)) + '" data-prefix="economiza ">economiza ' + fmtBytes(g.size * (g.paths.length - 1)) + '</span></div>';
+                    g.paths.forEach((p, i) => {
+                        h += '<div class="opt-item"><span class="opt-path">' + esc(p) + '</span>' + (i === 0
+                            ? '<span class="badge b-listen">Manter</span>'
+                            : optBtnHtml({ type: 'dup', target: p, label: p, bytes: g.size })) + '</div>';
+                    });
+                    h += '</div>';
+                }
+                if (d.duplicatesTruncated) h += '<p class="svc-count">Varredura interrompida por limite de tempo — os grupos exibidos são parciais.</p>';
+                h += '</div>';
+            }
+
+            h += '<p class="svc-count">Cada botão decide uma ação na hora ("Limpar"/"Excluir" com confirmação). Use “Analisar agora” para recalcular os valores.</p>';
+
+            document.getElementById('optBody').innerHTML = h;
+        }
+
+        function optDone(btn, freed, estBytes) {
+            const dec = freed > 0 ? freed : estBytes;
+            optFreeBytes = Math.max(0, (optFreeBytes || 0) - dec);
+            const oFree = document.getElementById('oFree');
+            if (oFree) oFree.textContent = fmtBytes(optFreeBytes);
+            const tr = btn.closest('tr');
+            if (tr) { tr.remove(); return; }
+            const decBytesEl = el => {
+                if (!el) return;
+                const nv = Math.max(0, Number(el.dataset.bytes || 0) - dec);
+                el.dataset.bytes = nv;
+                el.textContent = (el.dataset.prefix || '') + fmtBytes(nv);
+            };
+            const itemRow = btn.closest('.opt-item');
+            const cat = btn.closest('.opt-cat');
+            if (itemRow) {
+                if (cat) decBytesEl(cat.querySelector(':scope > .opt-cat-head .opt-cat-bytes'));
+                itemRow.remove();
+            } else if (cat) {
+                btn.dataset.done = '1';
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-check" aria-hidden="true"></i> Limpo';
+                decBytesEl(cat.querySelector(':scope > .opt-cat-head .opt-cat-bytes'));
+            }
+        }
+
+        async function optAct(btn) {
+            const type = btn.dataset.type;
+            const target = btn.dataset.target || undefined;
+            const label = btn.dataset.label || type;
+            const bytes = Number(btn.dataset.bytes || 0);
+            const isDel = type === 'file' || type === 'dup' || type === 'killPid';
+            const verb = type === 'killPid' ? 'encerrar' : (isDel ? 'excluir' : 'limpar');
+            const ok = await openConfirm(type === 'killPid' ? 'Encerrar processo' : (isDel ? 'Excluir arquivo' : 'Limpar item'),
+                'Confirmar ' + verb + ' <code>' + esc(label) + '</code>?' +
+                (bytes ? '<br>Espaço a liberar: <b>' + fmtBytes(bytes) + '</b>.' : '') +
+                '<br>Esta ação não pode ser desfeita.', type === 'killPid' ? 'Encerrar' : (isDel ? 'Excluir' : 'Limpar'));
+            if (!ok) return;
+            const oldHtml = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = gearsLoader('', 'Processando…');
+            try {
+                const r = await fetch('/api/optimize/run', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ actions: [{ type: type, target: target }] }) });
+                const res = await r.json().catch(() => ({ success: false, message: 'Resposta inválida do servidor (HTTP ' + r.status + ')' }));
+                const item = res.results && res.results[0];
+                if (item && item.ok) {
+                    toast('Feito: ' + fmtBytes(item.freed || 0) + ' liberados', true);
+                    optDone(btn, item.freed || 0, bytes);
+                } else {
+                    toast((item && item.message) || res.message || 'Erro na ação', false);
+                }
+            } catch(e) {
+                toast('Erro de conexão: ' + e.message, false);
+            } finally {
+                if (btn.isConnected && !btn.dataset.done) { btn.disabled = false; btn.innerHTML = oldHtml; }
+            }
+        }
+
+        async function freeMemCache(btn) {
+            const ok = await openConfirm('Liberar cache do sistema', 'No Linux executa <code>sync</code> + <code>drop_caches</code> (exige sudo); no Windows apenas exibe a orientação (o sistema gerencia a memória sozinho). O cache volta conforme o uso — não apaga seus arquivos.', 'Liberar');
+            if (!ok) return;
+            const oldHtml = btn ? btn.innerHTML : null;
+            if (btn) { btn.disabled = true; btn.innerHTML = gearsLoader('Liberando…'); }
+            try {
+                const r = await fetch('/api/optimize/run', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ actions: [{ type: 'memCache' }] }) });
+                const res = await r.json().catch(() => ({ success: false, message: 'Resposta inválida do servidor (HTTP ' + r.status + ')' }));
+                const item = res.results && res.results[0];
+                if (item && item.needsSudo) toast(item.message, false);
+                else toast((item && item.message) || (res.success ? 'Cache liberado' : 'Erro ao liberar cache'), !!(item && item.ok));
+            } catch(e) {
+                toast('Erro de conexão: ' + e.message, false);
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+            }
+        }
+
+        // Hardware
+        async function loadHardware(force) {
+            if (!force && !hwLoaded) return;
+            if (!force && (!autoRefresh || document.hidden)) return;
+            try {
+                const r = await fetch('/api/hardware');
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                const d = await r.json();
+                if (d.error) throw new Error(d.error);
+                hwLoaded = true; onLoadOk();
+                const c = document.getElementById('hwContent');
+                c.innerHTML = `
+                    <div class="hw-section">
+                        <div class="hw-section-title"><i class="fas fa-laptop"></i> Sistema</div>
+                        <div class="hw-grid">
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-building"></i> Fabricante</div>
+                                <div class="hw-row"><span class="hk">Fabricante</span><span class="hv">${d.system.vendor}</span></div>
+                                <div class="hw-row"><span class="hk">Produto</span><span class="hv">${d.system.product}</span></div>
+                                <div class="hw-row"><span class="hk">Família</span><span class="hv">${d.system.family}</span></div>
+                                <div class="hw-row"><span class="hk">Chassis</span><span class="hv">${d.system.chassis}</span></div>
+                                <div class="hw-row"><span class="hk">Serial</span><span class="hv">${d.system.serial}</span></div>
+                            </div>
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-memory"></i> BIOS</div>
+                                <div class="hw-row"><span class="hk">Fabricante</span><span class="hv">${d.bios.vendor}</span></div>
+                                <div class="hw-row"><span class="hk">Versão</span><span class="hv">${d.bios.version}</span></div>
+                                <div class="hw-row"><span class="hk">Data</span><span class="hv">${d.bios.date}</span></div>
+                            </div>
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-th"></i> Placa-mãe</div>
+                                <div class="hw-row"><span class="hk">Fabricante</span><span class="hv">${d.board.vendor}</span></div>
+                                <div class="hw-row"><span class="hk">Modelo</span><span class="hv">${d.board.name}</span></div>
+                                <div class="hw-row"><span class="hk">Versão</span><span class="hv">${d.board.version}</span></div>
+                                <div class="hw-row"><span class="hk">Serial</span><span class="hv">${d.board.serial}</span></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="hw-section">
+                        <div class="hw-section-title"><i class="fas fa-microchip"></i> Processador</div>
+                        <div class="hw-grid">
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-cpu"></i> CPU</div>
+                                <div class="hw-row"><span class="hk">Fabricante</span><span class="hv">${d.cpu.vendor}</span></div>
+                                <div class="hw-row"><span class="hk">Modelo</span><span class="hv">${d.cpu.model}</span></div>
+                                <div class="hw-row"><span class="hk">Arquitetura</span><span class="hv">${d.cpu.arch}</span></div>
+                                <div class="hw-row"><span class="hk">Frequência</span><span class="hv">${d.cpu.mhz} MHz</span></div>
+                                <div class="hw-row"><span class="hk">Cache</span><span class="hv">${d.cpu.cache}</span></div>
+                                <div class="hw-row"><span class="hk">Núcleos</span><span class="hv">${d.cpu.cores}</span></div>
+                                <div class="hw-row"><span class="hk">Threads</span><span class="hv">${d.cpu.threads}</span></div>
+                            </div>
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-list"></i> Flags</div>
+                                <div class="hw-flags">${(d.cpu.flags || '').split(' ').filter(Boolean).map(f=>'<span class="hw-badge">'+esc(f)+'</span>').join('')}</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="hw-section">
+                        <div class="hw-section-title"><i class="fas fa-plug"></i> Periféricos</div>
+                        <div class="hw-grid">
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-tv"></i> GPU</div>
+                                <div class="hw-row"><span class="hk">Display</span><span class="hv">${d.gpu || 'N/A'}</span></div>
+                                ${d.gpu2 ? '<div class="hw-row"><span class="hk">Secundária</span><span class="hv">'+d.gpu2+'</span></div>' : ''}
+                            </div>
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-volume-up"></i> Áudio</div>
+                                <div class="hw-row"><span class="hk">Dispositivo</span><span class="hv">${d.audio || 'N/A'}</span></div>
+                            </div>
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-ethernet"></i> Rede PCI</div>
+                                ${(d.net_pci||[]).map(n => '<div class="hw-row"><span class="hv">'+n+'</span></div>').join('') || '<div class="hw-row"><span class="hv">N/A</span></div>'}
+                            </div>
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-usb"></i> USB</div>
+                                <div class="hw-row"><span class="hk">Controladores</span><span class="hv">${d.usb_controllers}</span></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="hw-section">
+                        <div class="hw-section-title"><i class="fas fa-hdd"></i> Armazenamento & Memória</div>
+                        <div class="hw-grid">
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-memory"></i> Memória RAM</div>
+                                <div class="hw-row"><span class="hk">Total</span><span class="hv">${d.memory.total_mb} MB</span></div>
+                                <div class="hw-row"><span class="hk">Slots</span><span class="hv">${d.memory.dimms}</span></div>
+                                <div class="hw-row"><span class="hk">Tipo</span><span class="hv">${d.memory.type}</span></div>
+                                <div class="hw-row"><span class="hk">Velocidade</span><span class="hv">${d.memory.speed}</span></div>
+                            </div>
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-hdd"></i> Discos</div>
+                                ${(d.storage||[]).map(s => '<div class="hw-row"><span class="hk">'+s.name+' ('+s.size+')</span><span class="hv">'+s.model+'</span></div>').join('') || '<div class="hw-row"><span class="hv">N/A</span></div>'}
+                            </div>
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-battery-half"></i> Bateria</div>
+                                <div class="hw-row"><span class="hk">Status</span><span class="hv">${d.battery.status}</span></div>
+                                <div class="hw-row"><span class="hk">Carga</span><span class="hv">${d.battery.percent}%</span></div>
+                            </div>
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-thermometer-half"></i> Temperatura</div>
+                                <div class="hw-row"><span class="hk">Core</span><span class="hv">${d.thermal.core}</span></div>
+                                <div class="hw-row"><span class="hk">CPU</span><span class="hv">${d.thermal.cpu}</span></div>
+                                <div class="hw-row"><span class="hk">Ventoinhas</span><span class="hv">${d.thermal.fans}</span></div>
+                            </div>
+                            <div class="hw-card">
+                                <div class="hw-card-header"><i class="fas fa-microchip"></i> Chipset</div>
+                                <div class="hw-row"><span class="hv">${d.chipset || 'N/A'}</span></div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            } catch(e) {
+                onLoadFail('Hardware', e);
+                if (!hwLoaded) document.getElementById('hwContent').innerHTML = '<div class="empty"><i class="fas fa-exclamation-circle" aria-hidden="true"></i>Erro ao carregar hardware: ' + esc(e.message) + '<br><button class="tool-btn" onclick="loadHardware(true)">Tentar novamente</button></div>';
+            }
+        }
+
+        document.getElementById('mainTabs').addEventListener('keydown', e => {
+            const tabs = [...document.querySelectorAll('.main-tab')];
+            const i = tabs.indexOf(document.activeElement);
+            let n = null;
+            if (e.key === 'ArrowRight') n = tabs[(i + 1) % tabs.length];
+            else if (e.key === 'ArrowLeft') n = tabs[(i - 1 + tabs.length) % tabs.length];
+            else if (e.key === 'Home') n = tabs[0];
+            else if (e.key === 'End') n = tabs[tabs.length - 1];
+            if (n) { e.preventDefault(); n.focus(); n.click(); }
+        });
+        window.addEventListener('keydown', e => {
+            if (!document.getElementById('confirmOverlay').hidden) { if (e.key === 'Escape') closeConfirm(false); return; }
+            const t = e.target;
+            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+            if (e.key === '1') showPanel('dashboard');
+            else if (e.key === '2') showPanel('services');
+            else if (e.key === '3') showPanel('docker');
+            else if (e.key === '4') showPanel('hardware');
+            else if (e.key === '5') showPanel('apps');
+            else if (e.key === '6') showPanel('optimize');
+            else if (e.key === '/') {
+                e.preventDefault();
+                if (document.getElementById('apps').classList.contains('active')) document.getElementById('appSearch').focus();
+                else { showPanel('services'); document.getElementById('search').focus(); }
+            }
+            else if (e.key.toLowerCase() === 'r') refreshAll();
+            else if (e.key.toLowerCase() === 'p') toggleAuto();
+        });
+        window.addEventListener('hashchange', () => {
+            const id = location.hash.replace('#', '');
+            if (['dashboard', 'services', 'docker', 'hardware', 'apps', 'optimize'].includes(id)) showPanel(id);
+        });
+        const hash0 = location.hash.replace('#', '');
+        if (['dashboard', 'services', 'docker', 'hardware', 'apps', 'optimize'].includes(hash0)) showPanel(hash0);
+
+        loadSystem(true);
+        loadServices(true);
+        loadInsights();
+        setInterval(() => loadSystem(), 5000);
+        setInterval(() => loadServices(), 12000);
+        setInterval(() => loadDocker(), 12000);
+        setInterval(() => loadHardware(), 30000);
+        setInterval(() => loadApps(), 12000);
+        setInterval(() => { if (autoRefresh && !document.hidden) loadInsights(); }, 60000);
+    </script>
+</body>
+</html>

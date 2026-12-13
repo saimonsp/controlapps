@@ -1,0 +1,5 @@
+node_modules/
+.run/
+*.log
+# Config pessoal por máquina (nunca versionar): copie apps.json para apps.local.json e edite.
+apps.local.json

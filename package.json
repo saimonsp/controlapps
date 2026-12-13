@@ -1,0 +1,14 @@
+{
+  "name": "controlapps",
+  "version": "1.8.0",
+  "description": "Gerenciador local de serviços para Linux e Windows (Node.js puro, sem frameworks)",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node scripts/test-platform.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

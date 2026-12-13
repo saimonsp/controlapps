@@ -1,0 +1,7 @@
+{
+  "dir": "~/projects",
+  "exclude": [],
+  "apps": {
+    "controlapps": { "label": "ControlApps", "url": "http://127.0.0.1:5555", "port": 5555 }
+  }
+}

@@ -1,0 +1,339 @@
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { execFile } = require('child_process');
+const apps = require('./apps');
+const smart = require('./smart');
+const platform = require('./platform');
+
+const PORT = parseInt(process.env.CONTROLAPPS_PORT || '5555', 10);
+const HOST = process.env.CONTROLAPPS_HOST || '127.0.0.1';
+const MIME = {
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.json': 'application/json',
+    '.sh': 'text/plain',
+    '.bat': 'text/plain',
+    '.cmd': 'text/plain',
+    '.ps1': 'text/plain',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.ico': 'image/x-icon',
+    '.woff': 'font/woff',
+    '.woff2': 'font/woff2',
+    '.ttf': 'font/ttf',
+};
+
+const server = http.createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+    if (req.method === 'OPTIONS') {
+        res.writeHead(200);
+        res.end();
+        return;
+    }
+
+    if (req.url === '/api/system') {
+        platform.getSystem().then(data => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(data));
+        }).catch(err => {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err.message }));
+        });
+        return;
+    }
+
+    if (req.url === '/api/hardware') {
+        platform.getHardware().then(data => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(data));
+        }).catch(err => {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err.message }));
+        });
+        return;
+    }
+
+    if (req.url === '/api/os') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ name: platform.getOsName() }));
+        return;
+    }
+
+    if (req.url === '/api/list') {
+        platform.listServices().then(data => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(data));
+        }).catch(err => {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err.message }));
+        });
+        return;
+    }
+
+    if (req.url === '/api/kill' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => body += chunk);
+        req.on('end', () => {
+            try {
+                const { pid } = JSON.parse(body);
+                if (!pid || isNaN(pid)) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ success: false, message: 'PID inválido' }));
+                    return;
+                }
+                platform.killPid(Number(pid)).then(r => {
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify(r));
+                });
+            } catch (e) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
+            }
+        });
+        return;
+    }
+
+    if (req.url === '/api/restart-port' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => body += chunk);
+        req.on('end', () => {
+            try {
+                const { pid } = JSON.parse(body);
+                if (!pid || isNaN(pid)) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ success: false, message: 'PID inválido' }));
+                    return;
+                }
+                platform.killPid(Number(pid)).then(r => {
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({
+                        success: r.success,
+                        message: r.success ? r.message : (r.message + ' (reinicie manualmente se necessário)'),
+                    }));
+                });
+            } catch (e) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
+            }
+        });
+        return;
+    }
+
+    if (req.url === '/api/control' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => body += chunk);
+        req.on('end', () => {
+            try {
+                const { action, service, scope } = JSON.parse(body);
+                if (!['start', 'stop', 'restart'].includes(action)) {
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ success: false, message: 'Ação inválida' }));
+                    return;
+                }
+                if (typeof service !== 'string' || !service || service.length > 200 || /[\0\r\n]/.test(service)) {
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ success: false, message: 'Serviço inválido' }));
+                    return;
+                }
+                platform.controlService(action, service, scope === 'user' ? 'user' : 'system').then(r => {
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify(r));
+                }).catch(err => {
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ success: false, message: err.message }));
+                });
+            } catch (e) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
+            }
+        });
+        return;
+    }
+
+    if (req.url === '/api/docker' && req.method === 'GET') {
+        execFile('docker', ['ps', '-a', '--format', '{{json .}}'], { timeout: 10000 }, (err, stdout) => {
+            if (err) {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ containers: [], available: false, error: err.message }));
+                return;
+            }
+            const containers = stdout.split('\n').filter(Boolean).map(line => {
+                try { return JSON.parse(line); } catch (e) { return null; }
+            }).filter(Boolean);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ containers: containers, available: true }));
+        });
+        return;
+    }
+
+    if (req.url === '/api/docker-control' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => body += chunk);
+        req.on('end', () => {
+            let parsed;
+            try { parsed = JSON.parse(body); } catch (e) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
+                return;
+            }
+            const action = parsed.action;
+            const container = parsed.container;
+            if (!['start', 'stop', 'restart'].includes(action)) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'Ação inválida (use start, stop ou restart)' }));
+                return;
+            }
+            if (!container || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(String(container))) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'Container inválido' }));
+                return;
+            }
+            execFile('docker', [action, String(container)], { timeout: 60000 }, (err, stdout, stderr) => {
+                const detail = (stderr || stdout || '').trim();
+                if (err) {
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ success: false, message: detail || err.message }));
+                    return;
+                }
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: true, message: 'Container ' + container + ': ação ' + action + ' concluída' }));
+            });
+        });
+        return;
+    }
+
+    if (req.url === '/api/apps' && req.method === 'GET') {
+        apps.appsPayload().then(payload => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(payload));
+        }).catch(e => {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ dir: null, apps: [], error: e.message }));
+        });
+        return;
+    }
+
+    if (req.url === '/api/apps-control' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => body += chunk);
+        req.on('end', () => {
+            let parsed;
+            try { parsed = JSON.parse(body); } catch (e) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
+                return;
+            }
+            const { id, action } = parsed;
+            if (typeof id !== 'string' || !id || id.length > 300 || id.includes('\0')) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'Aplicativo inválido' }));
+                return;
+            }
+            if (!['start', 'stop', 'restart'].includes(action)) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'Ação inválida (use start, stop ou restart)' }));
+                return;
+            }
+            apps.controlApp(id, action).then(r => {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify(r));
+            }).catch(e => {
+                res.writeHead(500, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: e.message }));
+            });
+        });
+        return;
+    }
+
+    if (req.url === '/api/optimize/scan' && req.method === 'GET') {
+        smart.scanAll().then(payload => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(payload));
+        }).catch(e => {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: e.message }));
+        });
+        return;
+    }
+
+    if (req.url === '/api/optimize/run' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => body += chunk);
+        req.on('end', () => {
+            let parsed;
+            try { parsed = JSON.parse(body); } catch (e) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
+                return;
+            }
+            const actions = parsed.actions;
+            if (!Array.isArray(actions) || actions.length === 0 || actions.length > 200 ||
+                !actions.every(a => a && typeof a.type === 'string')) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'Ações inválidas' }));
+                return;
+            }
+            smart.runCleanup(actions).then(r => {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: true, ...r }));
+            }).catch(e => {
+                res.writeHead(500, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: e.message }));
+            });
+        });
+        return;
+    }
+
+    if (req.url.startsWith('/api/insights') && req.method === 'GET') {
+        let force = false;
+        try { force = new URL(req.url, 'http://localhost').searchParams.get('force') === '1'; } catch (e) { /* ignore */ }
+        smart.insights(force).then(payload => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(payload));
+        }).catch(e => {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: e.message }));
+        });
+        return;
+    }
+
+    let urlPath;
+    try {
+        urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    } catch (e) {
+        res.writeHead(400);
+        res.end('URL inválida');
+        return;
+    }
+    if (urlPath === '/') urlPath = '/index.html';
+    const publicDir = path.join(__dirname, 'public');
+    const filePath = path.resolve(publicDir, '.' + urlPath);
+    if (filePath !== publicDir && !filePath.startsWith(publicDir + path.sep)) {
+        res.writeHead(403);
+        res.end('Acesso negado');
+        return;
+    }
+
+    const ext = path.extname(filePath);
+    fs.readFile(filePath, (err, data) => {
+        if (err) {
+            res.writeHead(404);
+            res.end('Não encontrado');
+            return;
+        }
+        const headers = { 'Content-Type': MIME[ext] || 'text/plain' };
+        if (ext === '.html') headers['Cache-Control'] = 'no-cache';
+        res.writeHead(200, headers);
+        res.end(data);
+    });
+});
+
+server.listen(PORT, HOST, () => {
+    console.log(`ControlApps rodando em http://${HOST}:${PORT}`);
+    if (HOST === '0.0.0.0') console.log('Aviso: escutando em todas as interfaces (rede local), sem autenticação.');
+});
