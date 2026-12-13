@@ -1,6 +1,6 @@
 # TODO - ControlApps
 
-_Atualizado em 2026-12-13: **1.8.0 publicada no GitHub** (tag `v1.8.0` na `main`, `develop` sincronizada; CI verde em ubuntu+windows). Resta o teste final numa máquina Windows real com sessão interativa/admin. Fora do serviço systemd `--user` (Linux) o servidor não sobe sozinho após reboot._
+_Atualizado em 2026-12-13: **1.8.0 publicada no GitHub** (tag `v1.8.0` na `main`, `develop` sincronizada; CI verde em ubuntu+windows). Repo público: `github.com/saimonsp/controlapps` (histórico público começa no commit único da 1.8.0; origem privada preservada em `controlapps-private`). Resta o teste final numa máquina Windows real com sessão interativa/admin. Fora do serviço systemd `--user` (Linux) o servidor não sobe sozinho após reboot._
 
 ## Pendente imediato
 

@@ -23,7 +23,8 @@ internos; no Windows usa ferramentas nativas (`os`/`fs` do Node, `netstat`,
    porta temporária e valida os endpoints — não precisa de dependências):
 
    ```bash
-   cd ~/projects/controlapps
+   git clone https://github.com/saimonsp/controlapps.git
+   cd controlapps
    npm test
    # saída esperada: platform smoke OK (linux/linux): parsers + /api/os + /api/system + /api/insights
    ```
@@ -49,7 +50,8 @@ internos; no Windows usa ferramentas nativas (`os`/`fs` do Node, `netstat`,
 2. Entre na pasta do projeto e rode a verificação rápida:
 
    ```powershell
-   cd $env:USERPROFILE\projects\controlapps
+   git clone https://github.com/saimonsp/controlapps.git
+   cd controlapps
    npm test
    # saída esperada: platform smoke OK (win32/windows): parsers + /api/os + /api/system + /api/insights
    ```
