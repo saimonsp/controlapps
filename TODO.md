@@ -4,7 +4,8 @@ _Atualizado em 2026-12-13 (pós-publicação): **repo público `github.com/saimo
 
 ## Pendente imediato
 
-- [ ] **PR #1 `develop → main` mergear** (README clone público + `workflow_dispatch`): checks do PR não foram reportados automaticamente (push/pull_request não dispararam runs no repo novo; `workflow_dispatch` manual funciona e passou ubuntu+windows) — investigar o trigger ou mergear com bypass de admin via PR; depois conferir a CI da `main`
+- [x] **PR #1 `develop → main` mergeado** (`6b2f624`, via `--admin`): os eventos push/pull_request não geraram runs no repo novo (checks do PR ficaram “não reportados”), mas o `workflow_dispatch` no mesmo SHA passou ubuntu+windows antes do merge; CI da `main` confirmada verde também via dispatch
+- [ ] **Investigar trigger push/pull_request no repo público novo**: dispatch funciona, mas push/PR não criaram runs (eventos chegam ao GitHub; nenhum run nasce) — enquanto isso, validar com `gh workflow run smoke.yml --ref <branch>` antes de mergear PRs
 - [ ] **Teste final em máquina Windows real com sessão interativa/admin** (pendente de hardware): Dashboard/Serviços/Hardware/Apps/Otimizar, encerrar processo próprio, iniciar/parar serviço sem admin e app Node/Python — então declarar paridade total
 
 - [x] Diff revisado e commitado seguindo gitflow: `feature/windows-linux-loaders` → `develop` → release `1.8.0` na `main` (tag `v1.8.0`)
@@ -31,6 +32,10 @@ Plano: **uma única base Node puro, zero dependência nova** (sem Electron/frame
 - [x] Execução no Windows: `node server.js` continua sendo o caminho principal; `scripts/windows/start-controlapps.bat` para duplo clique; logon automático via Agendador de Tarefas fica **manual/opcional** (documentado no README, desligado por padrão)
 - [x] Smoke automatizado local: `npm test` (`scripts/test-platform.js`) valida parsers em qualquer SO e sobe o servidor (`/api/os`, `/api/system`, `/api/insights`) — pronto para CI `ubuntu-latest` + `windows-latest`
 - [ ] **Teste final em máquina Windows real** (pendente de hardware): abrir Dashboard/Serviços/Hardware/Apps/Otimizar, encerrar processo próprio, iniciar/parar um serviço sem admin e um app Node/Python — só então declarar paridade total (a CI `windows-latest` cobre sintaxe/parsers/boot HTTP, mas não sessão interativa/admin reais)
+
+## Concluído na 1.9.0
+
+- [x] **Insights com destino filtrado**: botão de cada insight abre a aba já filtrada/destacando o achado — zumbis em Serviços (lista `zombies` do `/api/list` com PID/pai/dono e “Encerrar pai”), falhas filtradas em Serviços, PID destacado no Otimizar (memória) e no Dashboard (CPU), categorias destacadas/esmaecidas no Otimizar, temperatura destacada no Hardware
 
 ## Concluído na 1.8.0 (junto aos loaders e à camada multiplataforma)
 

@@ -218,6 +218,9 @@
         .scope-badge.user { background: rgba(6,182,212,.14); color: var(--cyan); }
         .scope-badge.system { background: rgba(245,158,11,.14); color: var(--orange); }
         .scope-badge i { font-size: .95em; }
+        .insight-highlight { outline: 2px solid var(--cyan); outline-offset: 2px; border-radius: 8px; background: rgba(6,182,212,.08) !important; }
+        tr.insight-highlight td { background: rgba(6,182,212,.10); }
+        .insight-dim .opt-cat:not(.insight-highlight) { opacity: .35; }
         .btns { display: flex; gap: 6px; margin-top: 12px; padding-left: 52px; }
         .btn {
             padding: 6px 14px; border: none; border-radius: 8px;
@@ -589,7 +592,9 @@
 
         const WEB_PORTS = new Set(['80','443','3000','3001','4000','4200','5000','5173','5500','5555','7000','8000','8008','8080','8081','8443','8888','9000','9090','9200','27017']);
         const WEB_NAMES = /nginx|apache|httpd|caddy|node|uvicorn|gunicorn|flask|django|express|next|react|vue|angular|tomcat|jenkins|grafana|kibana|prometheus|portainer|traefik|haproxy|php|puma|web|api|app|server|fastapi|spring|docker|podman/i;
-        let svcData = { listening: [], systemd: [] };
+        let svcData = { listening: [], systemd: [], zombies: [] };
+        let svcZombieOnly = false, svcFailedOnly = false;
+        let insightsList = [];
         let svcTab = 'all';
         let autoRefresh = true;
         let svcLoaded = false, hwLoaded = false, dockerLoaded = false, dockerSeen = false;
@@ -704,6 +709,7 @@
                 sumEl.hidden = !h;
             }
             const list = d.insights || [];
+            insightsList = list;
             if (!list.length) {
                 body.innerHTML = '<div class="empty" style="padding:16px"><i class="fas fa-check-double" aria-hidden="true"></i>' +
                     (score !== null && score >= 85
@@ -711,8 +717,8 @@
                         : 'Nenhum gargalo detectado no momento. Toque em Atualizar para recalcular.') + '</div>';
                 return;
             }
-            body.innerHTML = list.map(i => {
-                const act = i.tab ? '<button class="tool-btn" onclick="showPanel(\'' + esc(i.tab) + '\')">' + esc(i.actionLabel || 'Abrir') + '</button>' : '';
+            body.innerHTML = list.map((i, idx) => {
+                const act = i.tab ? '<button class="tool-btn" onclick="goInsight(' + idx + ')">' + esc(i.actionLabel || 'Abrir') + '</button>' : '';
                 let badges = '<span class="insight-badge ' + esc(i.safety || 'informativo') + '">' + esc(INSIGHT_SAFETY[i.safety] || INSIGHT_SAFETY.informativo) + '</span>';
                 if (i.impact === 'alto' || i.impact === 'medio') badges += '<span class="insight-badge informativo">Impacto ' + esc(i.impact) + '</span>';
                 if (i.gainBytes > 0) badges += '<span class="insight-badge gain">libera ~' + fmtBytes(i.gainBytes) + '</span>';
@@ -724,7 +730,65 @@
             }).join('');
         }
 
+        function clearInsightHighlights() {
+            document.querySelectorAll('.insight-highlight').forEach(e => e.classList.remove('insight-highlight'));
+            const ob = document.getElementById('optBody');
+            if (ob) ob.classList.remove('insight-dim');
+        }
+        function highlightEl(el) {
+            if (!el) return false;
+            el.classList.add('insight-highlight');
+            try { el.scrollIntoView({ block: 'center' }); } catch (e) { /* ignore */ }
+            return true;
+        }
+        // Botão do insight: abre a aba já filtrada/destacando o que o insight encontrou.
+        async function goInsight(idx) {
+            const ins = insightsList[idx];
+            if (!ins || !ins.tab) return;
+            const f = ins.filter || {};
+            showPanel(ins.tab);
+            clearInsightHighlights();
+            if (ins.tab === 'services') {
+                if (!svcLoaded) await loadServices(true);
+                svcZombieOnly = f.kind === 'zombie';
+                svcFailedOnly = f.kind === 'failedUnits';
+                const tabs = document.querySelectorAll('#svcTabs .tab');
+                const activateTab = n => { svcTab = n; tabs.forEach((b, i) => { b.classList.toggle('active', i === n); b.setAttribute('aria-selected', i === n ? 'true' : 'false'); }); };
+                if (f.kind === 'failedUnits') activateTab(2);
+                else if (f.kind === 'search') {
+                    activateTab(0);
+                    const si = document.getElementById('search');
+                    if (si) { si.value = f.text || ''; document.getElementById('searchClear').hidden = !si.value; }
+                }
+                renderServices();
+                const sl = document.getElementById('svcList');
+                if (sl) { try { sl.scrollIntoView({ block: 'start' }); } catch (e) { /* ignore */ } }
+            } else if (ins.tab === 'optimize') {
+                if (!optData || optScanBusy) await scanOptimize(true); else renderOptimize();
+                const body = document.getElementById('optBody');
+                if (f.kind === 'pid') {
+                    highlightEl(body && body.querySelector('tr[data-pid="' + f.pid + '"]'));
+                } else if (f.kind === 'optimizeCategory') {
+                    if (body) body.classList.add('insight-dim');
+                    let el = null;
+                    for (const cid of (f.ids || [])) { el = body && body.querySelector('[data-cat-id="' + cid + '"]'); if (el) break; }
+                    highlightEl(el);
+                } else {
+                    highlightEl(document.getElementById('optMemoryCard'));
+                }
+            } else if (ins.tab === 'hardware') {
+                if (!hwLoaded) await loadHardware(true);
+                highlightEl(document.getElementById(f.id || 'hw-thermal'));
+            } else if (ins.tab === 'dashboard' && f.kind === 'pid') {
+                await loadSystem(true);
+                highlightEl(document.querySelector('#dashboard tr[data-pid="' + f.pid + '"]'));
+            }
+        }
+
         function showPanel(id, el) {
+            document.querySelectorAll('.insight-highlight').forEach(e => e.classList.remove('insight-highlight'));
+            const ob0 = document.getElementById('optBody');
+            if (ob0) ob0.classList.remove('insight-dim');
             const panel = document.getElementById(id);
             if (!panel) return;
             document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
@@ -819,9 +883,9 @@
                 }).join('');
 
                 const cpuTbody = document.querySelector('#topCpuTable tbody');
-                cpuTbody.innerHTML = (d.top_cpu||[]).map(p => '<tr><td class="proc-pid">'+esc(p.pid)+'</td><td>'+esc(p.name)+'</td><td>'+esc(p.cpu)+'%</td><td>'+esc(p.mem)+'%</td></tr>').join('') || '<tr><td colspan="4" style="color:var(--muted)">Sem dados</td></tr>';
+                cpuTbody.innerHTML = (d.top_cpu||[]).map(p => '<tr data-pid="'+esc(p.pid)+'"><td class="proc-pid">'+esc(p.pid)+'</td><td>'+esc(p.name)+'</td><td>'+esc(p.cpu)+'%</td><td>'+esc(p.mem)+'%</td></tr>').join('') || '<tr><td colspan="4" style="color:var(--muted)">Sem dados</td></tr>';
                 const memTbody = document.querySelector('#topMemTable tbody');
-                memTbody.innerHTML = (d.top_mem||[]).map(p => '<tr><td class="proc-pid">'+esc(p.pid)+'</td><td>'+esc(p.name)+'</td><td>'+esc(p.cpu)+'%</td><td>'+esc(p.mem)+'%</td></tr>').join('') || '<tr><td colspan="4" style="color:var(--muted)">Sem dados</td></tr>';
+                memTbody.innerHTML = (d.top_mem||[]).map(p => '<tr data-pid="'+esc(p.pid)+'"><td class="proc-pid">'+esc(p.pid)+'</td><td>'+esc(p.name)+'</td><td>'+esc(p.cpu)+'%</td><td>'+esc(p.mem)+'%</td></tr>').join('') || '<tr><td colspan="4" style="color:var(--muted)">Sem dados</td></tr>';
             } catch(e) { onLoadFail('Dashboard', e); }
         }
 
@@ -833,11 +897,11 @@
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 const data = await r.json();
                 if (data.error) throw new Error(data.error);
-                svcData = { listening: data.listening || [], systemd: data.systemd || [] };
+                svcData = { listening: data.listening || [], systemd: data.systemd || [], zombies: data.zombies || [] };
                 const sig = JSON.stringify(svcData);
                 const unchanged = svcLoaded && sig === lastSvcSig;
                 lastSvcSig = sig; svcLoaded = true;
-                document.getElementById('sTotal').textContent = svcData.listening.length + svcData.systemd.length;
+                document.getElementById('sTotal').textContent = svcData.listening.length + svcData.systemd.length + (svcData.zombies || []).length;
                 document.getElementById('sPort').textContent = svcData.listening.length;
                 document.getElementById('sActive').textContent = svcData.systemd.filter(s => s.status === 'active').length;
                 document.getElementById('sSvc').textContent = svcData.systemd.length;
@@ -874,7 +938,21 @@
         function renderServices() {
             const q = document.getElementById('search').value.toLowerCase();
             let items = [];
-            if (svcTab === 'all' || svcTab === 'port') {
+            if (svcZombieOnly) {
+                (svcData.zombies || []).forEach(z => {
+                    items.push({ order: -1, html: `
+                        <div class="svc type-systemd">
+                            <div class="svc-top"><div class="svc-info">
+                                <div class="svc-icon svc">${getIcon(z.name)}</div>
+                                <div><div class="svc-name">${esc(z.name)}${scopeBadge(z.scope)}</div><div class="svc-detail">PID ${esc(z.pid)}${z.ppid ? ' · pai PID ' + esc(z.ppid) : ''}${z.owner ? ' · ' + esc(z.owner) : ''} · processo zumbi (aguarda o pai coletar)</div></div>
+                            </div><span class="badge b-inactive"><i class="fas fa-times" aria-hidden="true"></i> Zumbi</span></div>
+                            <div class="btns">
+                                <button class="btn b-kill" onclick="killPid(${z.ppid}, this)"${Number(z.ppid) > 1 ? '' : ' disabled title="Processo pai não identificado"'} title="Encerrar o processo pai para ele ser coletado pelo sistema"><i class="fas fa-skull-crossbones"></i> Encerrar pai</button>
+                            </div>
+                        </div>`
+                    });
+                });
+            } else if (svcTab === 'all' || svcTab === 'port') {
                 svcData.listening.filter(s => showAllSvc || isWeb(s)).forEach(s => {
                     if (q && !s.name.toLowerCase().includes(q) && !s.port.includes(q)) return;
                     items.push({ order: parseInt(s.port)||0, html: `
@@ -891,9 +969,10 @@
                     });
                 });
             }
-            if (svcTab === 'all' || svcTab === 'systemd') {
+            if (!svcZombieOnly && (svcTab === 'all' || svcTab === 'systemd')) {
                 svcData.systemd.filter(s => showAllSvc || isWeb(s)).forEach(s => {
                     if (q && !s.name.toLowerCase().includes(q)) return;
+                    if (svcFailedOnly && s.status === 'active') return;
                     const bc = s.status === 'active' ? 'b-active' : 'b-inactive';
                     items.push({ order: 1000, html: `
                         <div class="svc type-systemd">
@@ -916,16 +995,17 @@
             if (!items.length) {
                 countEl.textContent = '';
                 if (!svcLoaded) { listEl.innerHTML = scanLoader('Carregando serviços…'); return; }
+                if (svcZombieOnly) { listEl.innerHTML = '<div class="empty"><i class="fas fa-check-double" aria-hidden="true"></i>Nenhum processo zumbi encontrado no momento.</div>'; return; }
                 if (q) { listEl.innerHTML = '<div class="empty"><i class="fas fa-search" aria-hidden="true"></i>Nada encontrado para “' + esc(q) + '”.<br><button class="tool-btn" onclick="clearSearch()">Limpar busca</button></div>'; return; }
                 if (!showAllSvc && (svcData.listening.length || svcData.systemd.length)) { listEl.innerHTML = '<div class="empty"><i class="fas fa-filter" aria-hidden="true"></i>Nenhum serviço web em execução — os demais itens estão ocultos pelo filtro.<br><button class="tool-btn" onclick="document.getElementById(\'showAllSvc\').click()">Mostrar todos os itens</button></div>'; return; }
                 listEl.innerHTML = '<div class="empty"><i class="fas fa-inbox" aria-hidden="true"></i>Nada em execução no momento</div>';
                 return;
             }
-            countEl.textContent = items.length + (items.length === 1 ? ' item exibido' : ' itens exibidos') + (q ? ' para “' + q + '”' : '');
+            countEl.textContent = items.length + (items.length === 1 ? ' item exibido' : ' itens exibidos') + (q ? ' para “' + q + '”' : '') + (svcZombieOnly ? ' · somente zumbis' : svcFailedOnly ? ' · somente com falha/parados' : '');
             listEl.innerHTML = items.map(i=>i.html).join('');
         }
 
-        function setTab(t, el) { svcTab = t; document.querySelectorAll('#svcTabs .tab').forEach(b=>{ b.classList.toggle('active', b===el); b.setAttribute('aria-selected', b===el?'true':'false'); }); renderServices(); }
+        function setTab(t, el) { svcTab = t; svcZombieOnly = false; svcFailedOnly = false; document.querySelectorAll('#svcTabs .tab').forEach(b=>{ b.classList.toggle('active', b===el); b.setAttribute('aria-selected', b===el?'true':'false'); }); renderServices(); }
 
         // ---- status da pagina (conexao, banner, ultima atualizacao) ----
         function setConn(on) {
@@ -981,6 +1061,7 @@
 
         // ---- acoes (busca/servicos) com estado ocupado e erro tratado ----
         function onSearchInput() {
+            svcZombieOnly = false; svcFailedOnly = false;
             document.getElementById('searchClear').hidden = !document.getElementById('search').value;
             renderServices();
         }
@@ -1316,6 +1397,8 @@
         async function scanOptimize(force) {
             if (optScanBusy) return;
             optScanBusy = true;
+            const ob0 = document.getElementById('optBody');
+            if (ob0) ob0.classList.remove('insight-dim');
             const btn = document.getElementById('optScanBtn');
             const oldHtml = btn ? btn.innerHTML : null;
             if (btn) { btn.disabled = true; btn.innerHTML = gearsLoader('Analisando…'); }
@@ -1348,7 +1431,7 @@
             optFreeBytes = actionableBytes;
 
             let h = '';
-            h += '<div class="info-card" style="margin-bottom:14px">' +
+            h += '<div class="info-card" style="margin-bottom:14px" id="optMemoryCard">' +
                 '<div class="info-title"><i class="fas fa-memory" aria-hidden="true"></i> Memória do sistema</div>' +
                 '<div class="info-grid">' +
                     optInfo('Total', fmtBytes(mem.total)) +
@@ -1362,7 +1445,7 @@
                 '<p class="svc-count" style="margin-top:8px">Encerrar um processo libera a RAM dele na hora. Largar o cache do sistema exige sudo — o botão roda o sync e, sem senha, mostra o comando exato.</p>' +
                 ((d.topMemory && d.topMemory.length)
                     ? '<div class="table-wrap" style="margin-top:6px"><table class="proc-table"><thead><tr><th>PID</th><th>Processo</th><th>Memória</th><th>Ação</th></tr></thead><tbody>' +
-                      d.topMemory.map(p => '<tr><td class="proc-pid">' + esc(p.pid) + '</td><td>' + esc(p.name) + '</td><td>' + fmtBytes(p.rss) + '</td><td>' +
+                      d.topMemory.map(p => '<tr data-pid="' + esc(p.pid) + '"><td class="proc-pid">' + esc(p.pid) + '</td><td>' + esc(p.name) + '</td><td>' + fmtBytes(p.rss) + '</td><td>' +
                           (p.mine
                               ? '<button class="btn b-stop" data-type="killPid" data-target="' + p.pid + '" data-label="' + esc(p.name) + ' (PID ' + p.pid + ')" data-bytes="' + p.rss + '" onclick="optAct(this)"><i class="fas fa-power-off" aria-hidden="true"></i> Encerrar</button>'
                               : '<span class="badge b-listen">outro usuário</span>') +
@@ -1376,7 +1459,7 @@
                 h += '<div class="empty"><i class="fas fa-check-double" aria-hidden="true"></i>Nada limpável encontrado.</div>';
             } else {
                 for (const c of d.categories) {
-                    h += '<div class="opt-cat">' +
+                    h += '<div class="opt-cat" data-cat-id="' + esc(c.id) + '">' +
                         '<div class="opt-cat-head">' +
                         (c.items ? '' : (c.actionable
                             ? optBtnHtml({ type: c.action, label: c.label, bytes: c.bytes })
@@ -1601,7 +1684,7 @@
                                 <div class="hw-row"><span class="hk">Status</span><span class="hv">${d.battery.status}</span></div>
                                 <div class="hw-row"><span class="hk">Carga</span><span class="hv">${d.battery.percent}%</span></div>
                             </div>
-                            <div class="hw-card">
+                            <div class="hw-card" id="hw-thermal">
                                 <div class="hw-card-header"><i class="fas fa-thermometer-half"></i> Temperatura</div>
                                 <div class="hw-row"><span class="hk">Core</span><span class="hv">${d.thermal.core}</span></div>
                                 <div class="hw-row"><span class="hk">CPU</span><span class="hv">${d.thermal.cpu}</span></div>
