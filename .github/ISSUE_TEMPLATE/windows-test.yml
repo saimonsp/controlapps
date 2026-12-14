@@ -1,0 +1,47 @@
+name: Teste no Windows
+description: Reporte o resultado do teste no Windows (ambiente + checklist por aba)
+title: "[Teste Windows] <seu ambiente> — "
+labels: ["windows", "testing"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por testar! Siga o guia [`TESTING-WINDOWS.md`](https://github.com/saimonsp/controlapps/blob/main/TESTING-WINDOWS.md) (~10 min, sem administrador) e preencha abaixo. Uma cópia por máquina.
+  - type: input
+    id: environment
+    attributes:
+      label: Ambiente
+      placeholder: "Ex.: Windows 11 Pro 23H2 (build 22631) · notebook Dell · Node v20.11.0 · instalação via git clone"
+    validations:
+      required: true
+  - type: input
+    id: npmtest
+    attributes:
+      label: Resultado do npm test
+      placeholder: "Cole a última linha ou o erro completo"
+    validations:
+      required: true
+  - type: textarea
+    id: checklist
+    attributes:
+      label: Checklist por aba
+      description: "Marque OK ou Falhou em cada item e detalhe qualquer falha."
+      value: |
+        - [ ] Dashboard (valores + histórico + insights)
+        - [ ] Insight → destino filtrado
+        - [ ] Serviços (nomes/PID/selos Usuário-Sistema, sem unknown)
+        - [ ] Serviços → Matar processo próprio (Bloco de Notas)
+        - [ ] Hardware (ficha preenchida)
+        - [ ] Apps (iniciar/parar app de teste)
+        - [ ] Otimizar (Analisar agora, sem limpar nada)
+        - [ ] Docker (ou estado “não está rodando” explicado)
+        - [ ] Tema claro/escuro persiste após F5
+        - [ ] Exportar CSV baixa e abre
+        - [ ] Loader de scan aparece ao trocar de aba/carregar
+  - type: textarea
+    id: issues
+    attributes:
+      label: Erros, prints e observações
+      description: "Prints das telas com problema ajudam muito. Mencione porta/serviço específico se aparecer como desconhecido."
+    validations:
+      required: false
