@@ -97,10 +97,20 @@ async function main() {
         assert.strictEqual(sys.status, 200, '/api/system -> ' + sys.body.slice(0, 400) + ' | log: ' + serverLog.slice(-600));
         const parsed = JSON.parse(sys.body);
         assert.ok(parsed.cpu && parsed.memory && parsed.disk, '/api/system shape');
+        const lst = await get(port, '/api/list');
+        assert.strictEqual(lst.status, 200, '/api/list -> ' + lst.body.slice(0, 200));
+        const plst = JSON.parse(lst.body);
+        assert.ok(Array.isArray(plst.zombies), '/api/list.zombies deve ser array');
+        assert.ok(plst.listening.every(p => !p.name || p.name !== 'unknown' || p.scope), '/api/list identificação');
         const ins = await get(port, '/api/insights?force=1');
         assert.strictEqual(ins.status, 200, '/api/insights -> ' + ins.body.slice(0, 400) + ' | log: ' + serverLog.slice(-600));
         const pins = JSON.parse(ins.body);
         assert.ok(typeof pins.score === 'number' && Array.isArray(pins.insights), '/api/insights shape');
+        for (const it of pins.insights) {
+            if (it.tab) assert.ok(it.filter && typeof it.filter.kind === 'string', 'insight com tab deve trazer filter: ' + it.title);
+        }
+        const zmb = pins.insights.find(i => i.filter && i.filter.kind === 'zombie');
+        if (zmb) assert.strictEqual(zmb.tab, 'services');
         console.log(`platform smoke OK (${process.platform}/${platform.id}): parsers + /api/os + /api/system + /api/insights`);
     } finally {
         child.kill();

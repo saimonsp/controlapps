@@ -166,8 +166,39 @@ function enrichListening(listening) {
     });
 }
 
+// Processos zumbis (estado Z) com PID, nome, pai e dono — para a aba Serviços
+// poder mostrar exatamente o que o insight de zumbis encontrou.
+function listZombies() {
+    const out = [];
+    let names = [];
+    try { names = fs.readdirSync('/proc'); } catch (e) { return out; }
+    for (const name of names) {
+        if (!/^\d+$/.test(name)) continue;
+        const pid = Number(name);
+        let status = '';
+        try { status = fs.readFileSync('/proc/' + pid + '/status', 'utf8'); } catch (e) { continue; }
+        const stateM = /^State:\s+(\w)/m.exec(status);
+        if (!stateM || stateM[1] !== 'Z') continue;
+        const nameM = /^Name:\s+(.+)$/m.exec(status);
+        const ppidM = /^PPid:\s+(\d+)/m.exec(status);
+        const uidM = /^Uid:\s+(\d+)/m.exec(status);
+        const uid = uidM ? Number(uidM[1]) : -1;
+        out.push({
+            pid: String(pid),
+            ppid: ppidM ? Number(ppidM[1]) : 0,
+            name: nameM ? nameM[1].trim() : String(pid),
+            scope: uid === MY_UID ? 'user' : 'system',
+            owner: uid >= 0 ? usernameForUid(uid) : 'unknown',
+            identifiedBy: 'process',
+        });
+    }
+    out.sort((a, b) => Number(a.pid) - Number(b.pid));
+    return out;
+}
+
 function listServices() {
     return scriptJson('list_services.sh', 10000).then(data => {
+        data.zombies = listZombies();
         data.listening = enrichListening(data.listening || []);
         data.systemd = (data.systemd || []).map(s => ({ ...s, scope: s.scope === 'user' ? 'user' : 'system' }));
         return data;
@@ -580,7 +611,7 @@ module.exports = {
     failedUnits, failedLabel, failedDetail, maxTempC, uptimeDays, cpuLoad,
     diskUsage, inodeUsage, dirSizeFast, journalUsage, vacuumJournalUser,
     systemLogInfo, freeMemCache, killTree, listProcesses, listListeningPorts,
-    buildPortOwners, shellSpec, tmpRoots, tmpLabel, allowedRoots,
+    buildPortOwners, listZombies, shellSpec, tmpRoots, tmpLabel, allowedRoots,
     userCacheRoot, userCacheDetail, npmCacheDir, pythonCmd, venvPythonRel,
     venvPipCmd, projectsDir, stopSelfHint, hasJournal, knownCacheDirs,
 };
