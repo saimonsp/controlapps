@@ -5,7 +5,7 @@ _Atualizado em 2026-12-13 (pós-publicação): **repo público `github.com/saimo
 ## Pendente imediato
 
 - [x] **PR #1 `develop → main` mergeado** (`6b2f624`, via `--admin`): os eventos push/pull_request não geraram runs no repo novo (checks do PR ficaram “não reportados”), mas o `workflow_dispatch` no mesmo SHA passou ubuntu+windows antes do merge; CI da `main` confirmada verde também via dispatch
-- [ ] **Investigar trigger push/pull_request no repo público novo**: dispatch funciona, mas push/PR não criaram runs (eventos chegam ao GitHub; nenhum run nasce) — enquanto isso, validar com `gh workflow run smoke.yml --ref <branch>` antes de mergear PRs
+- [x] **Trigger push/pull_request investigado**: no repo público novo, push (HTTPS, SSH e via API) e PR não geram evento/run (confirmado com branch de teste `feature/ci-trigger-check`, já apagada); o mesmo push no repo privado antigo dispara normalmente — parece anomalia/limitação do repo recém-criado no GitHub. **Workaround vigente**: validar com `gh workflow run smoke.yml --ref <branch>` (verde ubuntu+windows) e mergear PRs com `--admin` (bypass da ruleset só via PR). Revisitar se o GitHub normalizar os eventos
 - [ ] **Teste final em máquina Windows real com sessão interativa/admin** (pendente de hardware): Dashboard/Serviços/Hardware/Apps/Otimizar, encerrar processo próprio, iniciar/parar serviço sem admin e app Node/Python — então declarar paridade total
 
 - [x] Diff revisado e commitado seguindo gitflow: `feature/windows-linux-loaders` → `develop` → release `1.8.0` na `main` (tag `v1.8.0`)
