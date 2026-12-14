@@ -424,10 +424,23 @@
             <button class="tool-btn" id="pauseBtn" aria-pressed="false" onclick="toggleAuto()"><i class="fas fa-pause" aria-hidden="true"></i> Pausar atualização</button>
             <button class="tool-btn" onclick="refreshAll()"><i class="fas fa-sync-alt" aria-hidden="true"></i> Atualizar agora</button>
             <button class="tool-btn" onclick="exportCsv(this)" title="Baixar relatório (sistema, portas, serviços, top processos e insights) em CSV"><i class="fas fa-file-csv" aria-hidden="true"></i> Exportar CSV</button>
+            <button class="tool-btn" onclick="document.getElementById('terminalPanel').hidden = !document.getElementById('terminalPanel').hidden" title="Terminal web (requer CONTROLAPPS_TERMINAL=1 + token no servidor)"><i class="fas fa-terminal" aria-hidden="true"></i> Terminal</button>
+            <select id="serverSelect" class="tool-btn" onchange="onServerChange()" aria-label="Servidor monitorado" title="Instância do ControlApps a monitorar (configure outras em servers.local.json)"><option value="">Este PC</option></select>
             <div class="toolbar-meta">
                 <span class="shortcuts">Atalhos: <b>1</b>–<b>6</b> abas &nbsp; <b>/</b> buscar &nbsp; <b>R</b> atualizar &nbsp; <b>P</b> pausar</span>
                 <span id="lastUpdated">—</span>
             </div>
+        </div>
+
+        <div id="terminalPanel" class="info-card" style="margin-bottom:14px" hidden>
+            <div class="info-title"><i class="fas fa-terminal" aria-hidden="true"></i> Terminal web
+                <span class="svc-detail" style="font-weight:400">roda na máquina do servidor — requer <code>CONTROLAPPS_TERMINAL=1</code> + token definidos ao subir</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <input id="termCmd" class="search" style="flex:1;min-width:240px" placeholder="Comando (ex.: echo olá) — Enter executa" aria-label="Comando do terminal" onkeydown="if(event.key==='Enter')runTerminal()">
+                <button class="tool-btn" onclick="runTerminal(this)"><i class="fas fa-play" aria-hidden="true"></i> Executar</button>
+            </div>
+            <pre id="termOut" style="white-space:pre-wrap;max-height:260px;overflow:auto;margin-top:10px;font-size:.82em;font-family:ui-monospace,monospace;color:var(--muted)">Nada executado ainda.</pre>
         </div>
 
         <div class="banner" id="errorBanner" role="alert" hidden>
@@ -665,6 +678,60 @@
         }
         syncThemeBtn();
 
+        let currentServerId = '';
+        let wsClient = null;
+        async function loadServerList() {
+            try {
+                const r = await fetch('/api/servers');
+                const d = await r.json();
+                const sel = document.getElementById('serverSelect');
+                if (!sel || !d || !Array.isArray(d.servers)) return;
+                sel.innerHTML = d.servers.map(x => '<option value="' + esc(x.id) + '"' + (x.id === currentServerId || (!currentServerId && x.local) ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('');
+            } catch (e) { /* lista local continua disponível */ }
+        }
+        function onServerChange() {
+            const sel = document.getElementById('serverSelect');
+            currentServerId = sel && sel.value !== 'local' ? sel.value : '';
+            loadSystem(true);
+            toast(currentServerId ? 'Monitorando o servidor selecionado.' : 'Monitorando este PC.', true);
+        }
+        function connectWs() {
+            if (typeof WebSocket === 'undefined') return;
+            try {
+                if (wsClient) { try { wsClient.close(); } catch (e) { /* ignore */ } }
+                const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+                const tk = sessionStorage.getItem('ca_token') || '';
+                const ws = new WebSocket(proto + '//' + location.host + '/ws' + (tk ? '?token=' + encodeURIComponent(tk) : ''));
+                wsClient = ws;
+                ws.onmessage = ev => {
+                    try {
+                        const m = JSON.parse(ev.data);
+                        if (m.type === 'tick' && autoRefresh && !document.hidden) loadSystem(true);
+                    } catch (e) { /* ignore */ }
+                };
+                ws.onclose = () => { if (wsClient === ws) setTimeout(connectWs, 3000); };
+                ws.onerror = () => { try { ws.close(); } catch (e) { /* ignore */ } };
+            } catch (e) { /* servidor sem WS: polling continua */ }
+        }
+        async function runTerminal(btn) {
+            const inp = document.getElementById('termCmd');
+            const out = document.getElementById('termOut');
+            const cmd = inp ? inp.value.trim() : '';
+            if (!cmd) return;
+            const oldHtml = btn ? btn.innerHTML : null;
+            if (btn) { btn.disabled = true; btn.innerHTML = gearsLoader('Executando…'); }
+            out.textContent = '$ ' + cmd + '\n…executando…';
+            try {
+                const r = await fetch('/api/terminal/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command: cmd }) });
+                const d = await r.json().catch(() => ({ success: false, message: 'Resposta inválida (HTTP ' + r.status + ')' }));
+                out.textContent = '$ ' + cmd + '\n' + (d.stdout || '') + (d.stderr || '') + '\n[exit ' + (d.exitCode === null || d.exitCode === undefined ? '?' : d.exitCode) + '] ' + (d.message || '');
+            } catch (e) {
+                out.textContent = '$ ' + cmd + '\nErro de conexão: ' + e.message;
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+            }
+        }
+
         function setToken() {
             const cur = sessionStorage.getItem('ca_token') || '';
             const t = window.prompt('Token de acesso do ControlApps (o mesmo de CONTROLAPPS_TOKEN no servidor). Deixe vazio para remover:', cur);
@@ -848,9 +915,13 @@
             } else if (ins.tab === 'hardware') {
                 if (!hwLoaded) await loadHardware(true);
                 highlightEl(document.getElementById(f.id || 'hw-thermal'));
-            } else if (ins.tab === 'dashboard' && f.kind === 'pid') {
-                await loadSystem(true);
-                highlightEl(document.querySelector('#dashboard tr[data-pid="' + f.pid + '"]'));
+            } else if (ins.tab === 'dashboard') {
+                if (f.kind === 'pid') {
+                    await loadSystem(true);
+                    highlightEl(document.querySelector('#dashboard tr[data-pid="' + f.pid + '"]'));
+                } else if (f.cls === 'cpu' || f.cls === 'mem') {
+                    highlightEl(document.querySelector('#dashboard .sys-card.' + f.cls));
+                }
             }
         }
 
@@ -878,7 +949,7 @@
         async function loadSystem(force) {
             if (!force && (!autoRefresh || document.hidden)) return;
             try {
-                const r = await fetch('/api/system');
+                const r = await fetch(currentServerId ? '/api/servers/' + encodeURIComponent(currentServerId) + '/system' : '/api/system');
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 const d = await r.json();
                 if (d.error) throw new Error(d.error);
@@ -1814,6 +1885,8 @@
         loadSystem(true);
         loadServices(true);
         loadInsights();
+        loadServerList();
+        connectWs();
         setInterval(() => loadSystem(), 5000);
         setInterval(() => loadServices(), 12000);
         setInterval(() => loadDocker(), 12000);

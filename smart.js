@@ -6,6 +6,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const platform = require('./platform');
+const histMod = require('./history');
 const { isUnder, samePath } = require('./platform/common');
 
 const HOME = os.homedir();
@@ -565,6 +566,19 @@ async function insights(force) {
         push(upDays > 45 ? 'warn' : 'info', 'Máquina ligada há ' + Math.round(upDays) + ' dias',
             'Reiniciar quando for conveniente libera memória fragmentada e aplica atualizações pendentes. Salve tudo antes — não há pressa se estiver tudo funcionando.', null, null, { safety: 'atencao', impact: 'baixo' });
     }
+    // ------------------------------------------------------------ alertas sustentados (histórico do servidor)
+    for (const al of histMod.sustainedAlerts(histMod.getSamples())) {
+        if (al.kind === 'both') {
+            deduct(12);
+            push('crit', 'Pressão sustentada de CPU e memória', 'Médias de ~' + al.avg + '% de CPU e ~' + al.avgMem + '% de memória nos últimos ' + al.mins + ' min — fechando abas/apps pesados costuma resolver. Veja o histórico no Dashboard.', 'dashboard', 'Ver no Dashboard', { safety: 'atencao', impact: 'alto', filter: { kind: 'card', cls: 'cpu' } });
+        } else if (al.kind === 'cpu') {
+            deduct(al.level === 'crit' ? 15 : 8);
+            push(al.level, 'CPU sustentada em ~' + al.avg + '%', 'Média de ~' + al.avg + '% de CPU nos últimos ' + al.mins + ' min de histórico — não foi um pico rápido. Identifique o processo mais pesado no Dashboard.', 'dashboard', 'Ver no Dashboard', { safety: 'atencao', impact: 'alto', filter: { kind: 'card', cls: 'cpu' } });
+        } else if (al.kind === 'mem') {
+            deduct(8);
+            push('warn', 'Memória sustentada em ~' + al.avg + '%', 'Média de ~' + al.avg + '% de memória nos últimos ' + al.mins + ' min de histórico. Veja os maiores processos no Otimizar.', 'optimize', 'Otimizar memória', { safety: 'atencao', impact: 'alto', filter: { kind: 'memoryInfo' } });
+        }
+    }
     if (failed > 0) {
         deduct(5);
         push('warn', platform.failedLabel(failed), platform.failedDetail(), 'services', 'Ver serviços', { safety: 'informativo', impact: 'medio', filter: { kind: 'failedUnits' } });
@@ -639,4 +653,4 @@ async function insights(force) {
     return data;
 }
 
-module.exports = { scanAll, runCleanup, insights };
+module.exports = { scanAll, runCleanup, insights, sustainedAlerts: histMod.sustainedAlerts };

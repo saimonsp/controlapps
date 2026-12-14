@@ -7,7 +7,7 @@ Node.js puro (sem frameworks e sem dependências npm). No Linux usa scripts Bash
 internos; no Windows usa ferramentas nativas (`os`/`fs` do Node, `netstat`,
 `tasklist`, `sc.exe` e PowerShell/CIM sob demanda, com cache).
 
-**Versão 1.12.0** — requer Node.js ≥ 18 (único pré-requisito, nos dois sistemas).
+**Versão 1.13.0** — requer Node.js ≥ 18 (único pré-requisito, nos dois sistemas).
 
 ## Início rápido
 
@@ -247,6 +247,10 @@ controlapps/
 | `/api/apps-control` | POST | `{id, action}` com `action` = `start`/`stop`/`restart` de um app do diretório de projetos |
 | `/api/optimize/scan` | GET | Análise de memória/disco (categorias limpáveis, arquivos grandes, duplicados, Docker) |
 | `/api/optimize/run` | POST | Executa a limpeza selecionada `{actions:[{type, target}]}` da aba Otimizar |
+| `/api/export.csv` | GET | Relatório CSV (sistema, portas, serviços, top processos, insights) |
+| `/api/servers` | GET | Instâncias configuradas (`servers.local.json`) + proxy `GET /api/servers/:id/system` para monitorar outro PC |
+| `/api/terminal/run` | POST | Terminal web **desligado por padrão** (requer `CONTROLAPPS_TERMINAL=1` + token) |
+| `/ws` | WS | Push de tick a cada 5s para o Dashboard atualizar sem polling próprio |
 | `/api/insights` | GET | Insights inteligentes: `score` (0–100), `summary` (`safeReclaimBytes`, `attentionReclaimBytes`, contadores) e itens com `level`, `safety` (`seguro`/`atencao`/`informativo`), `impact` e `gainBytes` estimável (regras locais; `?force=1` recalcula na hora) |
 
 ## Notas técnicas e de segurança
