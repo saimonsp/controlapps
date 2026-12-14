@@ -1,5 +1,10 @@
 # Changelog - ControlApps
 
+## [Não lançado]
+
+### Adicionado
+- **Suporte ao teste voluntário no Windows**: guia `TESTING-WINDOWS.md` (checklist por aba em ~10 min, sem administrador), templates de issue “Teste no Windows” e “Bug report” em `.github/ISSUE_TEMPLATE/`, seção no README ligando ao guia/modelo de reporte e issue de acompanhamento fixado no repositório público (#8) para concentrar os resultados por máquina
+
 ## [1.13.0] - 2026-12-14
 
 ### Adicionado
