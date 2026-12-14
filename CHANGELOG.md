@@ -1,5 +1,15 @@
 # Changelog - ControlApps
 
+## [1.11.0] - 2026-12-14
+
+### Adicionado
+- **Histórico de CPU/RAM mais longo e persistido**: o servidor guarda amostras a cada `/api/system` (até 360 amostras/30 min, persistidas em `.run/history.json` com escrita throttled) e devolve em `history`; o gráfico do Dashboard foi de ~24 amostras (~2 min) para até 120 (~10 min na tela) e já volta preenchido ao recarregar a página
+- **Exportar relatório (CSV)**: botão na toolbar e `GET /api/export.csv` geram CSV (sistema, CPU/memória/disco, redes, portas, serviços, zumbis, top processos e insights), respeitando o token quando ele está ativo
+- **Tema claro/escuro**: botão no cabeçalho alterna o tema (variáveis CSS, salva em `localStorage`, aplicado antes da primeira pintura; padrão escuro)
+
+### Alterado
+- `package.json` na versão 1.11.0
+
 ## [1.10.0] - 2026-12-14
 
 ### Adicionado
