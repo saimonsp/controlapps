@@ -7,7 +7,7 @@ Node.js puro (sem frameworks e sem dependências npm). No Linux usa scripts Bash
 internos; no Windows usa ferramentas nativas (`os`/`fs` do Node, `netstat`,
 `tasklist`, `sc.exe` e PowerShell/CIM sob demanda, com cache).
 
-**Versão 1.11.0** — requer Node.js ≥ 18 (único pré-requisito, nos dois sistemas).
+**Versão 1.12.0** — requer Node.js ≥ 18 (único pré-requisito, nos dois sistemas).
 
 ## Início rápido
 
@@ -242,7 +242,7 @@ controlapps/
 | `/api/apps` | GET | Lista aplicativos do diretório de projetos com status (`running`, `status`, `pid`, `depsMissing`) |
 | `/api/control` | POST | Controlar serviço do sistema `{action, service}` (`start`/`stop`/`restart`; Linux: `sudo systemctl`, Windows: `sc.exe`) |
 | `/api/kill` | POST | Encerrar processo `{pid}` (Linux: `sudo kill -9`; Windows: `taskkill /PID /T /F`) |
-| `/api/restart-port` | POST | Encerrar processo `{pid}` da porta (só encerra — **não religa automaticamente**; o botão se chama “Encerrar”) |
+| `/api/restart-port` | POST | Reiniciar processo `{pid}` da porta de verdade: captura comando/cwd do processo, encerra e sobe de novo igual, conferindo se a porta volta (se não der para identificar o comando, apenas encerra e avisa) |
 | `/api/docker-control` | POST | `{action, container}` com `action` = `start`/`stop`/`restart` |
 | `/api/apps-control` | POST | `{id, action}` com `action` = `start`/`stop`/`restart` de um app do diretório de projetos |
 | `/api/optimize/scan` | GET | Análise de memória/disco (categorias limpáveis, arquivos grandes, duplicados, Docker) |
@@ -259,7 +259,7 @@ controlapps/
 
 ## Limitações conhecidas
 
-- “Encerrar” um processo de porta não o religa — religue pelo terminal ou pelo serviço correspondente.
+- “Reiniciar” um processo de porta religa pelo comando capturado do próprio processo; se ele não for legível (outro usuário sem permissão) ou falhar, religue manualmente pelo terminal/serviço.
 - A aba Docker depende do CLI/daemon Docker e da permissão do usuário.
 - Monitora apenas o host local (sem multi-servidor).
 - Windows, sem equivalência segura nesta UI: temperatura via sensores (exige driver/admin), inodes (NTFS não expõe), vacuum do journal (Event Log não é limpo pela UI) e `drop_caches` — esses itens aparecem como `N/A`/informativos, nunca com dado fingido. A paridade foi validada por parsers/smoke automatizados; o teste final em máquina Windows real ainda está pendente (ver TODO).

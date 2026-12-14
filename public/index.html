@@ -1036,7 +1036,7 @@
                             </div><span class="badge b-listen"><i class="fas fa-signal"></i> Porta ${s.port}</span></div>
                             <div class="btns">
                                 <button class="btn b-kill" onclick="killPid(${s.pid}, this)"${Number(s.pid) > 0 ? '' : ' disabled title="Sem PID visível para o usuário atual"'}><i class="fas fa-skull-crossbones"></i> Matar</button>
-                                <button class="btn b-restart" onclick="restartPort(${s.pid}, this)"${Number(s.pid) > 0 ? '' : ' disabled title="Sem PID visível para o usuário atual"'}><i class="fas fa-power-off" aria-hidden="true"></i> Encerrar</button>
+                                <button class="btn b-restart" onclick="restartPort(${s.pid}, this)"${Number(s.pid) > 0 ? '' : ' disabled title="Sem PID visível para o usuário atual"'}><i class="fas fa-redo" aria-hidden="true"></i> Reiniciar</button>
                             </div>
                         </div>`
                     });
@@ -1184,9 +1184,9 @@
         async function restartPort(pid, btn) {
             const svc = (svcData.listening || []).find(x => String(x.pid) === String(pid));
             const rotulo = svc ? '<code>' + esc(svc.name) + '</code> (PID ' + esc(svc.pid) + ', porta ' + esc(svc.port) + ')' : 'o processo <code>PID ' + esc(pid) + '</code>';
-            const ok = await openConfirm('Encerrar processo da porta', 'Encerrar ' + rotulo + '?<br>Esta ação apenas finaliza o processo — ele <b>não</b> será religado automaticamente. Religue pelo terminal ou pelo serviço correspondente se necessário.', 'Encerrar');
+            const ok = await openConfirm('Reiniciar processo da porta', 'Reiniciar ' + rotulo + '?<br>O ControlApps captura o comando atual do processo, encerra e sobe de novo automaticamente, conferindo se a porta volta a escutar. Se algo falhar, será preciso religar manualmente.', 'Reiniciar');
             if (!ok) return;
-            await runAction(btn, '/api/restart-port', { pid: pid });
+            await runAction(btn, '/api/restart-port', { pid: pid, port: svc ? svc.port : undefined });
         }
 
         function toast(msg, ok) {
