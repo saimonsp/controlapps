@@ -11,13 +11,27 @@ const http = require('http');
 const common = require('../platform/common');
 const platform = require('../platform');
 
-function get(port, path) {
+function get(port, path, headers) {
     return new Promise((resolve, reject) => {
-        http.get({ host: '127.0.0.1', port, path, timeout: 20000 }, res => {
+        http.get({ host: '127.0.0.1', port, path, timeout: 20000, headers: headers || {} }, res => {
             let body = '';
             res.on('data', c => body += c);
             res.on('end', () => resolve({ status: res.statusCode, body }));
         }).on('error', reject);
+    });
+}
+
+function postJson(port, path, obj, headers) {
+    return new Promise((resolve, reject) => {
+        const body = JSON.stringify(obj);
+        const req = http.request({ host: '127.0.0.1', port, path, method: 'POST', timeout: 20000,
+            headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), ...(headers || {}) } }, res => {
+            let data = '';
+            res.on('data', c => data += c);
+            res.on('end', () => resolve({ status: res.statusCode, body: data }));
+        });
+        req.on('error', reject);
+        req.end(body);
     });
 }
 
@@ -111,7 +125,38 @@ async function main() {
         }
         const zmb = pins.insights.find(i => i.filter && i.filter.kind === 'zombie');
         if (zmb) assert.strictEqual(zmb.tab, 'services');
-        console.log(`platform smoke OK (${process.platform}/${platform.id}): parsers + /api/os + /api/system + /api/insights`);
+        // --- token opcional + rate limiting + log de ações (segunda instância) ---
+        const tport = 5557;
+        const tchild = spawn(process.execPath, ['server.js'], {
+            cwd: require('path').join(__dirname, '..'),
+            env: { ...process.env, CONTROLAPPS_PORT: String(tport), CONTROLAPPS_HOST: '127.0.0.1', CONTROLAPPS_TOKEN: 'token-de-teste' },
+            stdio: 'ignore',
+        });
+        try {
+            let up2 = false;
+            for (let i = 0; i < 40 && !up2; i++) {
+                try { const r = await get(tport, '/api/os'); up2 = r.status === 401; } catch (e) { await new Promise(r2 => setTimeout(r2, 250)); }
+            }
+            assert.ok(up2, 'servidor com token deve responder 401 sem credencial');
+            assert.strictEqual((await get(tport, '/api/os', { Authorization: 'Bearer errado' })).status, 401, 'token errado -> 401');
+            const auth = { Authorization: 'Bearer token-de-teste' };
+            assert.strictEqual((await get(tport, '/api/os', auth)).status, 200, 'token certo -> 200');
+            // 1 ação válida (formato) para gerar log + rajada até o limite de 30/min
+            const one = await postJson(tport, '/api/control', { action: 'stop', service: '__teste_inexistente__', scope: 'user' }, auth);
+            assert.strictEqual(one.status, 200, 'control autenticado responde 200');
+            let lastStatus = 0;
+            for (let i = 0; i < 31; i++) {
+                lastStatus = (await postJson(tport, '/api/control', { action: 'bogus', service: 'x' }, auth)).status;
+            }
+            assert.strictEqual(lastStatus, 429, 'rate limit deve barrar após 30 ações/min (recebido ' + lastStatus + ')');
+            const fs = require('fs');
+            const log = fs.existsSync(require('path').join(__dirname, '..', '.run', 'actions.log'))
+                ? fs.readFileSync(require('path').join(__dirname, '..', '.run', 'actions.log'), 'utf8') : '';
+            assert.ok(log.includes('"action":"control"'), 'actions.log deve registrar a ação de controle');
+        } finally {
+            tchild.kill();
+        }
+        console.log(`platform smoke OK (${process.platform}/${platform.id}): parsers + /api/os + /api/system + /api/insights + token/rate-limit/log`);
     } finally {
         child.kill();
     }

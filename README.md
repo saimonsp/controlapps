@@ -7,7 +7,7 @@ Node.js puro (sem frameworks e sem dependências npm). No Linux usa scripts Bash
 internos; no Windows usa ferramentas nativas (`os`/`fs` do Node, `netstat`,
 `tasklist`, `sc.exe` e PowerShell/CIM sob demanda, com cache).
 
-**Versão 1.9.0** — requer Node.js ≥ 18 (único pré-requisito, nos dois sistemas).
+**Versão 1.10.0** — requer Node.js ≥ 18 (único pré-requisito, nos dois sistemas).
 
 ## Início rápido
 
@@ -84,6 +84,7 @@ Variáveis de ambiente:
 | `CONTROLAPPS_HOST` | `127.0.0.1` | Interface de escuta. Use `0.0.0.0` para acessar pela rede local (não recomendado sem autenticação — ver Notas). |
 | `CONTROLAPPS_PORT` | `5555` | Porta HTTP. |
 | `CONTROLAPPS_PROJECTS_DIR` | `~/projects` | Diretório de projetos da aba Apps (alternativa ao `dir` do `apps.json`, que aceita `~/projects`). |
+| `CONTROLAPPS_TOKEN` | *(vazio)* | Token de autenticação das APIs. Sem ele, uso local continua como antes. Com ele, toda chamada `/api/*` exige o header `Authorization: Bearer <token>` (na interface: botão **Token** no cabeçalho). Obrigatório na prática se usar `CONTROLAPPS_HOST=0.0.0.0`. |
 
 Exemplo (LAN):
 
@@ -251,7 +252,7 @@ controlapps/
 
 - Backend: Node.js puro (`http`, `fs`, `child_process.execFile`) — sem dependências npm. Frontend: HTML único, CSS/JS vanilla, Font Awesome vendorizado em `public/vendor/` (nenhum recurso externo; funciona offline).
 - O servidor estático serve apenas arquivos dentro de `public/` (paths fora disso retornam 403).
-- Sem autenticação: pensado para uso na própria máquina. As ações usam `sudo` (Linux) ou as permissões do usuário atual (Windows; serviços do sistema podem exigir administrador — o erro é exibido, sem elevação automática), então mantenha o padrão `127.0.0.1`. Se usar `CONTROLAPPS_HOST=0.0.0.0`, qualquer dispositivo da LAN poderá parar serviços — considere autenticação antes disso.
+- Autenticação opcional por token (`CONTROLAPPS_TOKEN`, ver envs acima) + rate limiting (30 ações de controle/minuto por IP, HTTP 429) nas APIs de controle; toda ação de controle é registrada em `.run/actions.log`. Sem token, pensado para uso na própria máquina. As ações usam `sudo` (Linux) ou as permissões do usuário atual (Windows; serviços do sistema podem exigir administrador — o erro é exibido, sem elevação automática), então mantenha o padrão `127.0.0.1`. Se usar `CONTROLAPPS_HOST=0.0.0.0`, qualquer dispositivo da LAN poderá parar serviços — considere autenticação antes disso.
 - O histórico de CPU/memória é mantido só em memória da página; recarregar a página zera a curva.
 - Aba Apps: configuração em `apps.json` — `dir` (diretório de projetos), `exclude` e `apps` (override por id com `label`, `url`, `porta`, `start`, `stop`, `enabled:false`). Para a sua configuração pessoal (labels/unidades dos seus projetos), **copie `apps.json` para `apps.local.json` e edite esse arquivo**: ele é ignorado pelo git e tem precedência sobre o versionado (mescla por app). Iniciar/parar roda com as permissões do usuário do ControlApps; saída fica em `.run/logs/` e pid em `.run/`.
 
