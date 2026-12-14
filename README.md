@@ -7,7 +7,7 @@ Node.js puro (sem frameworks e sem dependências npm). No Linux usa scripts Bash
 internos; no Windows usa ferramentas nativas (`os`/`fs` do Node, `netstat`,
 `tasklist`, `sc.exe` e PowerShell/CIM sob demanda, com cache).
 
-**Versão 1.10.0** — requer Node.js ≥ 18 (único pré-requisito, nos dois sistemas).
+**Versão 1.11.0** — requer Node.js ≥ 18 (único pré-requisito, nos dois sistemas).
 
 ## Início rápido
 
@@ -188,7 +188,7 @@ controlapps/
 
 ### Aba Dashboard
 - CPU (uso, modelo, núcleos, load), memória RAM/swap, disco e inodes, tráfego de rede total e por interface (IP, MAC, pacotes, erros, drops)
-- **Mini-gráfico de histórico** de CPU e memória (últimas ~24 amostras, ~2 min; fica só em memória)
+- **Mini-gráfico de histórico** de CPU e memória (servidor guarda até 30 min de amostras a cada chamada e persiste em `.run/history.json`; ao recarregar, o gráfico já volta preenchido)
 - Top processos por CPU e por memória
 - **Insights inteligentes (plano seguro de desempenho)**: pontuação estimada de desempenho (0–100) e recomendações priorizadas por severidade e impacto, cada uma com atalho para a aba de ação e selo de segurança — **Seguro** (só caches recriáveis, temporários antigos, logs além da meta e itens Docker não usados; nunca toca documentos/projetos/arquivos pessoais), **Atenção** (conferir antes, ex.: fechar salvando o trabalho ou volumes Docker órfãos que podem conter dados) ou Informativo. Sinais: memória disponível/maior consumidor/swap/zumbis, carga da CPU instantânea e sustentada (load 1/5/15 min) e maior processo por CPU, disco cheio e inodes, temperatura (throttling), tempo ligado e unidades systemd com falha; o resumo mostra quanto dá para liberar **com segurança** sem perda de dados. Nenhum insight apaga nada sozinho — toda limpeza acontece na aba Otimizar, item a item, com confirmação. E o botão de cada insight **já abre o destino filtrado/destacado** com o que foi encontrado: zumbis listados na aba Serviços (com o PID do pai), processo de memória/CPU destacado na tabela, categoria de cache/dispace destacada (demais esmaecidas) no Otimizar, seção de temperatura no Hardware e só as unidades com falha em Serviços. Calculado ao abrir a página, a cada 60s (cache de 55s) ou pelo botão Atualizar — regras locais, sem IA externa (funciona offline)
 - Atualização automática a cada 5s, com botão **Pausar/Retomar** e **Atualizar agora**
@@ -227,6 +227,7 @@ controlapps/
 ### Geral
 - Atalhos de teclado: `1`–`6` trocam de aba, `/` busca em Serviços/Apps, `R` atualiza, `P` pausa; setas/Home/End nas abas; aba ativa fica na URL (`#dashboard`, `#services`, `#docker`, `#hardware`, `#apps`, `#optimize`)
 - Banner de erro com “Tentar novamente” (dados bons já exibidos são preservados), toasts de ação, layout responsivo
+- **Tema claro/escuro** (botão no cabeçalho, salva a preferência) e **Exportar CSV** (relatório de sistema/portas/serviços/top processos/insights via botão na toolbar ou `GET /api/export.csv`)
 - Loaders temáticos: **computador sendo escaneado** nos carregamentos de dados e **duas engrenagens** nas ações em andamento (CSS/SVG inline, sem dependência; respeita `prefers-reduced-motion`)
 
 ## APIs

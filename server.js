@@ -14,6 +14,70 @@ const HOST = process.env.CONTROLAPPS_HOST || '127.0.0.1';
 const TOKEN = process.env.CONTROLAPPS_TOKEN || '';
 const CONTROL_PATHS = new Set(['/api/kill', '/api/restart-port', '/api/control', '/api/docker-control', '/api/apps-control', '/api/optimize/run']);
 const RATE_LIMIT = 30, RATE_WINDOW_MS = 60000;
+// Histórico de CPU/memória: amostras a cada chamada de /api/system (a UI busca
+// a cada 5s), últimos 30 min em memória e persistidas em .run/history.json.
+const HIST_MAX_SAMPLES = 360, HIST_MAX_AGE_MS = 30 * 60000;
+const histState = { samples: [], lastSave: 0 };
+function loadHistory() {
+    try {
+        const raw = JSON.parse(fs.readFileSync(path.join(__dirname, '.run', 'history.json'), 'utf8'));
+        const cutoff = Date.now() - HIST_MAX_AGE_MS;
+        histState.samples = (Array.isArray(raw.samples) ? raw.samples : [])
+            .filter(x => x && Number.isFinite(x.t) && x.t >= cutoff && Number.isFinite(x.cpu) && Number.isFinite(x.mem))
+            .slice(-HIST_MAX_SAMPLES);
+    } catch (e) { histState.samples = []; }
+}
+function recordSample(data) {
+    try {
+        const cpu = Number(data && data.cpu && data.cpu.usage) || 0;
+        const mem = Number(data && data.memory && data.memory.percent) || 0;
+        histState.samples.push({ t: Date.now(), cpu, mem });
+        const cutoff = Date.now() - HIST_MAX_AGE_MS;
+        while (histState.samples.length && (histState.samples[0].t < cutoff || histState.samples.length > HIST_MAX_SAMPLES)) histState.samples.shift();
+        if (Date.now() - histState.lastSave > 30000) {
+            histState.lastSave = Date.now();
+            try {
+                fs.mkdirSync(path.join(__dirname, '.run'), { recursive: true });
+                fs.writeFileSync(path.join(__dirname, '.run', 'history.json'), JSON.stringify({ samples: histState.samples }));
+            } catch (e) { /* ignore */ }
+        }
+        return histState.samples;
+    } catch (e) { return histState.samples; }
+}
+loadHistory();
+
+function csvEscape(v) {
+    const s = String(v == null ? '' : v);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+async function buildReportCsv() {
+    const [sys, lst, ins] = await Promise.all([
+        platform.getSystem().catch(() => ({})),
+        platform.listServices().catch(() => ({ listening: [], systemd: [], zombies: [] })),
+        smart.insights(false).catch(() => ({})),
+    ]);
+    const rows = [['secao', 'chave', 'valor']];
+    const add = (sec, k, v) => rows.push([sec, k, v]);
+    add('sistema', 'gerado_em', new Date().toISOString());
+    add('sistema', 'hostname', sys.hostname); add('sistema', 'os', sys.os); add('sistema', 'kernel', sys.kernel); add('sistema', 'uptime', sys.uptime);
+    add('cpu', 'model', sys.cpu && sys.cpu.model); add('cpu', 'cores', sys.cpu && sys.cpu.cores);
+    add('cpu', 'usage_percent', sys.cpu && sys.cpu.usage); add('cpu', 'load1', sys.cpu && sys.cpu.load1);
+    add('cpu', 'load5', sys.cpu && sys.cpu.load5); add('cpu', 'load15', sys.cpu && sys.cpu.load15);
+    add('memoria', 'total_mb', sys.memory && sys.memory.total); add('memoria', 'used_mb', sys.memory && sys.memory.used);
+    add('memoria', 'percent', sys.memory && sys.memory.percent);
+    add('memoria', 'swap_total_mb', sys.memory && sys.memory.swap_total); add('memoria', 'swap_used_mb', sys.memory && sys.memory.swap_used);
+    add('disco', 'total', sys.disk && sys.disk.total); add('disco', 'used', sys.disk && sys.disk.used);
+    add('disco', 'available', sys.disk && sys.disk.available); add('disco', 'percent', sys.disk && sys.disk.percent);
+    (sys.network || []).forEach(n => add('rede', n.name, JSON.stringify(n)));
+    ((lst && lst.listening) || []).forEach(p => add('porta', p.port, (p.name || '') + ' pid=' + (p.pid || '') + ' ' + (p.addr || '') + ' ' + (p.scope || '') + ' ' + (p.owner || '')));
+    ((lst && lst.systemd) || []).forEach(p => add('servico', p.name, (p.status || '') + ' ' + (p.scope || '') + ' ' + (p.desc || '')));
+    ((lst && lst.zombies) || []).forEach(z => add('zumbi', z.pid, (z.name || '') + ' pai=' + (z.ppid || '')));
+    (sys.top_cpu || []).forEach(p => add('top_cpu', p.pid, (p.name || '') + ' cpu=' + p.cpu + '% mem=' + p.mem + '%'));
+    (sys.top_mem || []).forEach(p => add('top_mem', p.pid, (p.name || '') + ' cpu=' + p.cpu + '% mem=' + p.mem + '%'));
+    if (ins && typeof ins.score === 'number') add('insights', 'score', ins.score);
+    ((ins && ins.insights) || []).forEach(i => add('insight', i.level, i.title + ' [' + (i.safety || '') + '] ' + (i.detail || '')));
+    return rows.map(r => r.map(csvEscape).join(',')).join('\n') + '\n';
+}
 const rateHits = new Map();
 
 function tokenMatches(got) {
@@ -93,6 +157,7 @@ const server = http.createServer((req, res) => {
 
     if (req.url === '/api/system') {
         platform.getSystem().then(data => {
+            data.history = recordSample(data);
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify(data));
         }).catch(err => {
@@ -359,6 +424,18 @@ const server = http.createServer((req, res) => {
         }).catch(e => {
             res.writeHead(500, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: e.message }));
+        });
+        return;
+    }
+
+    if (req.url === '/api/export.csv' && req.method === 'GET') {
+        buildReportCsv().then(csv => {
+            const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+            res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="controlapps-relatorio-' + stamp + '.csv"' });
+            res.end(csv);
+        }).catch(err => {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: err.message }));
         });
         return;
     }

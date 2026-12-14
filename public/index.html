@@ -378,7 +378,19 @@
             *, *::before, *::after { animation: none !important; transition: none !important; }
             .svc:hover, .stat-card:hover { transform: none; }
         }
+        /* Tema claro (alternância salva em localStorage; padrão escuro) */
+        [data-theme="light"] {
+            --bg: #f1f5f9; --surface: #ffffff; --surface2: #f8fafc; --border: #e2e8f0;
+            --accent: #2563eb; --accent2: #7c3aed; --text: #0f172a; --muted: #64748b;
+        }
+        [data-theme="light"] .header { background: linear-gradient(135deg, #ffffff, #f1f5f9); }
+        [data-theme="light"] .logo-text h1 { background: none; -webkit-text-fill-color: #0f172a; }
+        [data-theme="light"] .progress-bar { background: rgba(15,23,42,.10); }
+        [data-theme="light"] .proc-table td, [data-theme="light"] .info-item, [data-theme="light"] .hw-row { border-bottom-color: rgba(15,23,42,.07); }
+        [data-theme="light"] .stat-card:hover { box-shadow: 0 8px 22px rgba(15,23,42,.12); }
+        [data-theme="light"] .modal { box-shadow: 0 20px 60px rgba(15,23,42,.25); }
     </style>
+    <script>try { if (localStorage.getItem('ca_theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch (e) {}</script>
 </head>
 <body>
     <div class="header">
@@ -394,6 +406,7 @@
             <div class="sys-badge"><i class="fas fa-clock"></i> <span id="uptime">--</span></div>
             <div class="sys-badge" role="status"><span class="conn-dot" id="connDot"></span> <span id="connText">Conectando…</span></div>
             <button class="tool-btn" id="tokenBtn" onclick="setToken()" title="Token de acesso (só se o servidor foi iniciado com CONTROLAPPS_TOKEN)"><i class="fas fa-lock" aria-hidden="true"></i> Token</button>
+            <button class="tool-btn" id="themeBtn" onclick="toggleTheme()" title="Alternar tema claro/escuro" aria-label="Alternar tema claro/escuro"><i class="fas fa-moon" aria-hidden="true"></i></button>
         </div>
     </div>
 
@@ -410,6 +423,7 @@
         <div class="toolbar">
             <button class="tool-btn" id="pauseBtn" aria-pressed="false" onclick="toggleAuto()"><i class="fas fa-pause" aria-hidden="true"></i> Pausar atualização</button>
             <button class="tool-btn" onclick="refreshAll()"><i class="fas fa-sync-alt" aria-hidden="true"></i> Atualizar agora</button>
+            <button class="tool-btn" onclick="exportCsv(this)" title="Baixar relatório (sistema, portas, serviços, top processos e insights) em CSV"><i class="fas fa-file-csv" aria-hidden="true"></i> Exportar CSV</button>
             <div class="toolbar-meta">
                 <span class="shortcuts">Atalhos: <b>1</b>–<b>6</b> abas &nbsp; <b>/</b> buscar &nbsp; <b>R</b> atualizar &nbsp; <b>P</b> pausar</span>
                 <span id="lastUpdated">—</span>
@@ -602,7 +616,7 @@
         let appsLoaded = false, appsBusy = false, appsData = [], appsDir = '', lastAppsSig = '', lastDockerSig = '';
         let appFilter = 'all';
         const cpuHist = [], memHist = [];
-        const HIST_MAX = 24;
+        const HIST_MAX = 120;
         let lastSvcSig = '';
         let showAllSvc = false;
         let confirmResolve = null, lastFocus = null;
@@ -617,6 +631,40 @@
             }
             return __fetch(u, o);
         };
+        async function exportCsv(btn) {
+            const oldHtml = btn ? btn.innerHTML : null;
+            if (btn) { btn.disabled = true; btn.innerHTML = gearsLoader('Exportando…'); }
+            try {
+                const r = await fetch('/api/export.csv');
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                const blob = await r.blob();
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = 'controlapps-relatorio.csv';
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+                toast('Relatório CSV exportado.', true);
+            } catch (e) {
+                toast('Erro ao exportar CSV: ' + e.message, false);
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+            }
+        }
+        function syncThemeBtn() {
+            const b = document.getElementById('themeBtn');
+            if (!b) return;
+            const light = document.documentElement.dataset.theme === 'light';
+            b.innerHTML = '<i class="fas ' + (light ? 'fa-sun' : 'fa-moon') + '" aria-hidden="true"></i>';
+            b.setAttribute('aria-pressed', light ? 'true' : 'false');
+        }
+        function toggleTheme() {
+            const light = document.documentElement.dataset.theme !== 'light';
+            if (light) document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
+            try { localStorage.setItem('ca_theme', light ? 'light' : 'dark'); } catch (e) { /* ignore */ }
+            syncThemeBtn();
+        }
+        syncThemeBtn();
+
         function setToken() {
             const cur = sessionStorage.getItem('ca_token') || '';
             const t = window.prompt('Token de acesso do ControlApps (o mesmo de CONTROLAPPS_TOKEN no servidor). Deixe vazio para remover:', cur);
@@ -849,6 +897,10 @@
                 document.getElementById('diskUsage').textContent = diskP + '%';
                 document.getElementById('diskDetail').textContent = (d.disk.used||'?') + ' / ' + (d.disk.total||'?');
                 document.getElementById('diskBar').style.width = Math.min(diskP, 100) + '%'; document.getElementById('diskBar').setAttribute('aria-valuenow', Math.round(diskP));
+                if (Array.isArray(d.history) && d.history.length > cpuHist.length) {
+                    cpuHist.length = 0; memHist.length = 0;
+                    for (const smp of d.history.slice(-HIST_MAX)) { cpuHist.push(Number(smp.cpu) || 0); memHist.push(Number(smp.mem) || 0); }
+                }
                 pushHist(cpuHist, cpuU); pushHist(memHist, memP);
                 drawSpark('cpuSpark', cpuHist, '#3b82f6'); drawSpark('memSpark', memHist, '#22c55e');
                 document.getElementById('iHostname').textContent = d.hostname || '--';
