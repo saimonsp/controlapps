@@ -33,6 +33,10 @@ Plano: **uma única base Node puro, zero dependência nova** (sem Electron/frame
 - [x] Smoke automatizado local: `npm test` (`scripts/test-platform.js`) valida parsers em qualquer SO e sobe o servidor (`/api/os`, `/api/system`, `/api/insights`) — pronto para CI `ubuntu-latest` + `windows-latest`
 - [ ] **Teste final em máquina Windows real** (pendente de hardware): abrir Dashboard/Serviços/Hardware/Apps/Otimizar, encerrar processo próprio, iniciar/parar um serviço sem admin e um app Node/Python — só então declarar paridade total (a CI `windows-latest` cobre sintaxe/parsers/boot HTTP, mas não sessão interativa/admin reais)
 
+## Concluído na 1.9.0
+
+- [x] **Insights com destino filtrado**: botão de cada insight abre a aba já filtrada/destacando o achado — zumbis em Serviços (lista `zombies` do `/api/list` com PID/pai/dono e “Encerrar pai”), falhas filtradas em Serviços, PID destacado no Otimizar (memória) e no Dashboard (CPU), categorias destacadas/esmaecidas no Otimizar, temperatura destacada no Hardware
+
 ## Concluído na 1.8.0 (junto aos loaders e à camada multiplataforma)
 
 - [x] Selo **Usuário/Sistema** (👤/🖥) nas abas Serviços e Apps, com campo `scope`/`owner` vindo do backend (Linux: uid do `/proc` + unidades `--user`; Windows: sessão do processo)

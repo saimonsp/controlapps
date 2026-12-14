@@ -33,4 +33,13 @@ while IFS= read -r line; do
     desc=$(echo "$line" | awk '{$1=$2=$3=""; print $0}' | sed 's/^ *//')
     echo -n "{\"name\":\"$unit\",\"status\":\"$active\",\"desc\":\"$desc\",\"scope\":\"user\"}"
 done < <(systemctl --user list-units --type=service --state=running --no-pager --plain --no-legend 2>/dev/null)
+# unidades com falha (system): aparecem para o filtro do insight de falhas
+while IFS= read -r line; do
+    [ "$first" -eq 0 ] && echo ","
+    first=0
+    unit=$(echo "$line" | awk '{print $1}' | sed 's/.service//')
+    active=$(echo "$line" | awk '{print $3}')
+    desc=$(echo "$line" | awk '{$1=$2=$3=""; print $0}' | sed 's/^ *//')
+    echo -n "{\"name\":\"$unit\",\"status\":\"failed\",\"desc\":\"$desc (unidade com falha)\",\"scope\":\"system\"}"
+done < <(systemctl list-units --type=service --state=failed --no-pager --plain --no-legend 2>/dev/null)
 echo ']}'

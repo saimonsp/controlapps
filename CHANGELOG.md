@@ -1,5 +1,13 @@
 # Changelog - ControlApps
 
+## [1.9.0] - 2026-12-13
+
+### Adicionado
+- **Botões dos insights abrem o destino já filtrado**: cada insight carrega um `filter` (`GET /api/insights`) que o frontend aplica ao navegar — zumbis ganham lista própria na aba Serviços (PID, pai, dono e botão “Encerrar pai”; `/api/list` passa a retornar `zombies`), unidades com falha aparecem filtradas em Serviços, o processo de memória/CPU é destacado na tabela (Otimizar/Dashboard), categorias de disco (cache, npm, temporários, Docker, journal) são destacadas com as demais esmaecidas no Otimizar, e a temperatura é destacada no Hardware
+
+### Alterado
+- `package.json` na versão 1.9.0
+
 ## [1.8.0] - 2026-12-13
 
 ### Adicionado

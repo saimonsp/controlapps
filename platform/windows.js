@@ -486,8 +486,10 @@ async function listServices() {
         scope: 'system',
         owner: 'SYSTEM',
     })).filter(s => s.name);
-    return { listening, systemd };
+    return { listening, systemd, zombies: [] };
 }
+
+function listZombies() { return []; }
 
 function scRun(action, service) {
     return new Promise(resolve => {
@@ -664,7 +666,7 @@ module.exports = {
     failedUnits, failedLabel, failedDetail, maxTempC, uptimeDays, cpuLoad,
     diskUsage, inodeUsage, dirSizeFast, journalUsage, vacuumJournalUser,
     systemLogInfo, freeMemCache, killTree, listProcesses, listListeningPorts,
-    buildPortOwners, shellSpec, tmpRoots, tmpLabel, allowedRoots,
+    buildPortOwners, listZombies, shellSpec, tmpRoots, tmpLabel, allowedRoots,
     userCacheRoot, userCacheDetail, npmCacheDir, pythonCmd, venvPythonRel,
     venvPipCmd, projectsDir, stopSelfHint, hasJournal, knownCacheDirs,
 };

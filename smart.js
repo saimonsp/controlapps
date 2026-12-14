@@ -452,6 +452,7 @@ async function insights(force) {
             safety: o.safety || 'informativo',       // seguro | atencao | informativo
             impact: o.impact || 'baixo',             // alto | medio | baixo
             gainBytes: o.gainBytes || 0,             // espaço/RAM estimável (0 = não estimável)
+            filter: o.filter || null,                // destino filtrado ao clicar (frontend aplica)
         });
     };
 
@@ -468,10 +469,10 @@ async function insights(force) {
         const availPct = mem.available / mem.total;
         if (availPct < 0.15) {
             deduct(30);
-            push('crit', 'Memória disponível crítica', fmtB(mem.available) + ' livres de ' + fmtB(mem.total) + '. Feche aplicativos que não está usando (salvando o trabalho antes) ou encerre processos pesados na aba Otimizar.', 'optimize', 'Otimizar memória', { safety: 'atencao', impact: 'alto' });
+            push('crit', 'Memória disponível crítica', fmtB(mem.available) + ' livres de ' + fmtB(mem.total) + '. Feche aplicativos que não está usando (salvando o trabalho antes) ou encerre processos pesados na aba Otimizar.', 'optimize', 'Otimizar memória', { safety: 'atencao', impact: 'alto', filter: { kind: 'memoryInfo' } });
         } else if (availPct < 0.25) {
             deduct(15);
-            push('warn', 'Memória disponível baixa', fmtB(mem.available) + ' livres de ' + fmtB(mem.total) + ' (' + Math.round(availPct * 100) + '%). Feche abas/apps não usados ou veja os maiores processos na aba Otimizar.', 'optimize', 'Ver consumo', { safety: 'atencao', impact: 'medio' });
+            push('warn', 'Memória disponível baixa', fmtB(mem.available) + ' livres de ' + fmtB(mem.total) + ' (' + Math.round(availPct * 100) + '%). Feche abas/apps não usados ou veja os maiores processos na aba Otimizar.', 'optimize', 'Ver consumo', { safety: 'atencao', impact: 'medio', filter: { kind: 'memoryInfo' } });
         }
         const t0 = top[0];
         if (t0 && t0.rss > mem.total * 0.15) {
@@ -479,23 +480,23 @@ async function insights(force) {
             deduct(pct > 25 ? 10 : 5);
             push(pct > 25 ? 'crit' : 'warn', t0.name + ' consome ' + pct + '% da RAM',
                 fmtB(t0.rss) + ' (PID ' + t0.pid + '). Se não estiver usando, feche o aplicativo salvando o trabalho antes — encerrar pelo botão pode perder alterações não salvas.',
-                t0.mine ? 'optimize' : 'services', t0.mine ? 'Encerrar na Otimizar' : 'Ver em Serviços',
-                { safety: t0.mine ? 'atencao' : 'informativo', impact: pct > 25 ? 'alto' : 'medio', gainBytes: t0.rss });
+                'optimize', 'Ver na Otimizar',
+                { safety: t0.mine ? 'atencao' : 'informativo', impact: pct > 25 ? 'alto' : 'medio', gainBytes: t0.rss, filter: { kind: 'pid', pid: t0.pid, name: t0.name } });
         }
     }
     if (mem.swapTotal > 0) {
         const swapUsedPct = (mem.swapTotal - mem.swapFree) / mem.swapTotal;
         if (swapUsedPct > 0.8) {
             deduct(12);
-            push('warn', 'Uso muito alto de swap/pagefile', fmtB(mem.swapTotal - mem.swapFree) + ' de ' + fmtB(mem.swapTotal) + ' em swap — sinal forte de pressão de memória. Feche aplicativos pesados (salvando antes) para voltar à RAM.', 'optimize', 'Ver memória', { safety: 'atencao', impact: 'alto' });
+            push('warn', 'Uso muito alto de swap/pagefile', fmtB(mem.swapTotal - mem.swapFree) + ' de ' + fmtB(mem.swapTotal) + ' em swap — sinal forte de pressão de memória. Feche aplicativos pesados (salvando antes) para voltar à RAM.', 'optimize', 'Ver memória', { safety: 'atencao', impact: 'alto', filter: { kind: 'memoryInfo' } });
         } else if (swapUsedPct > 0.5) {
             deduct(7);
-            push('warn', 'Uso alto de swap/pagefile', fmtB(mem.swapTotal - mem.swapFree) + ' de ' + fmtB(mem.swapTotal) + ' em swap — sinal de pressão de memória.', 'optimize', 'Ver memória', { safety: 'atencao', impact: 'medio' });
+            push('warn', 'Uso alto de swap/pagefile', fmtB(mem.swapTotal - mem.swapFree) + ' de ' + fmtB(mem.swapTotal) + ' em swap — sinal de pressão de memória.', 'optimize', 'Ver memória', { safety: 'atencao', impact: 'medio', filter: { kind: 'memoryInfo' } });
         }
     }
     if (zombies > 0) {
         deduct(2);
-        push('info', zombies + ' processo(s) zumbi(s)', 'Não ocupam RAM nem afetam o desempenho diretamente, mas indicam processos-pai que não os coletaram. Reiniciar o aplicativo pai costuma resolvê-los.', 'services', 'Ver serviços', { safety: 'informativo', impact: 'baixo' });
+        push('info', zombies + ' processo(s) zumbi(s)', 'Não ocupam RAM nem afetam o desempenho diretamente, mas indicam processos-pai que não os coletaram. Reiniciar o aplicativo pai costuma resolvê-los.', 'services', 'Ver zumbis', { safety: 'informativo', impact: 'baixo', filter: { kind: 'zombie' } });
     }
 
     // ------------------------------------------------------------ CPU
@@ -511,44 +512,44 @@ async function insights(force) {
             const u15 = Math.round(r15 * 100);
             if (r15 >= 0.9 || u1 >= 98) {
                 deduct(15);
-                push('crit', 'Uso de CPU crítico e sustentado', 'CPU em ~' + u1 + '% agora e ~' + u15 + '% em média nas últimas amostras — quase saturada. Identifique o processo mais pesado em Serviços.', 'services', 'Ver serviços', { safety: 'atencao', impact: 'alto' });
+                push('crit', 'Uso de CPU crítico e sustentado', 'CPU em ~' + u1 + '% agora e ~' + u15 + '% em média nas últimas amostras — quase saturada. Identifique o processo mais pesado em Serviços.', 'services', 'Ver em Serviços', { safety: 'atencao', impact: 'alto', filter: { kind: 'search', text: cpuTop ? cpuTop.name : '' } });
             } else if (r15 >= 0.8 || r1 >= 0.9) {
                 deduct(r15 >= 0.85 ? 12 : 8);
-                push('warn', 'Uso de CPU alto e sustentado', 'CPU em ~' + u1 + '% agora, ~' + u15 + '% em média sustentada. Se não for uma compilação rápida, feche abas/apps não usados — veja os maiores consumidores em Serviços.', 'services', 'Ver serviços', { safety: 'atencao', impact: 'alto' });
+                push('warn', 'Uso de CPU alto e sustentado', 'CPU em ~' + u1 + '% agora, ~' + u15 + '% em média sustentada. Se não for uma compilação rápida, feche abas/apps não usados — veja os maiores consumidores em Serviços.', 'services', 'Ver em Serviços', { safety: 'atencao', impact: 'alto', filter: { kind: 'search', text: cpuTop ? cpuTop.name : '' } });
             }
         } else if (r1 >= 2 || r15 >= 2) {
             deduct(15);
-            push('crit', 'Carga da CPU crítica', 'Load ' + l1.toFixed(1) + ' (1 min) / ' + l15.toFixed(1) + ' (15 min) em ' + cores + ' núcleos — há mais trabalho enfileirado do que a máquina aguenta. Identifique o processo mais pesado em Serviços.', 'services', 'Ver serviços', { safety: 'atencao', impact: 'alto' });
+            push('crit', 'Carga da CPU crítica', 'Load ' + l1.toFixed(1) + ' (1 min) / ' + l15.toFixed(1) + ' (15 min) em ' + cores + ' núcleos — há mais trabalho enfileirado do que a máquina aguenta. Identifique o processo mais pesado em Serviços.', 'services', 'Ver em Serviços', { safety: 'atencao', impact: 'alto', filter: { kind: 'search', text: cpuTop ? cpuTop.name : '' } });
         } else if (r1 >= 1.5 || r15 >= 1.25) {
             deduct(r15 >= 1.5 ? 12 : 8);
             push('warn', r15 >= 1.25 && r15 >= r1 ? 'Carga da CPU sustentada alta' : 'Carga da CPU alta',
-                'Load ' + l1.toFixed(1) + ', ' + l15.toFixed(1) + ' (15 min) em ' + cores + ' núcleos. Se for sustentada (não uma compilação rápida), feche abas/apps não usados — veja os maiores consumidores em Serviços.', 'services', 'Ver serviços', { safety: 'atencao', impact: 'alto' });
+                'Load ' + l1.toFixed(1) + ', ' + l15.toFixed(1) + ' (15 min) em ' + cores + ' núcleos. Se for sustentada (não uma compilação rápida), feche abas/apps não usados — veja os maiores consumidores em Serviços.', 'services', 'Ver em Serviços', { safety: 'atencao', impact: 'alto', filter: { kind: 'search', text: cpuTop ? cpuTop.name : '' } });
         }
     }
     if (cpuTop && cpuTop.pcpu >= 70) {
         const saturating = cpuTop.pcpu >= cores * 100 * 0.6;
         deduct(saturating ? 10 : 5);
         push(saturating ? 'crit' : 'warn', cpuTop.name + ' lidera o uso de CPU',
-            '~' + Math.round(cpuTop.pcpu) + '% de um núcleo em média desde o início do processo (PID ' + cpuTop.pid + '). Se não estiver usando agora, feche-o salvando o trabalho antes; na aba Serviços dá para confirmar o consumo atual.', 'services', 'Ver em Serviços',
-            { safety: cpuTop.mine ? 'atencao' : 'informativo', impact: saturating ? 'alto' : 'medio' });
+            '~' + Math.round(cpuTop.pcpu) + '% de um núcleo em média desde o início do processo (PID ' + cpuTop.pid + '). Se não estiver usando agora, feche-o salvando o trabalho antes; no Dashboard (Top Processos por CPU) dá para confirmar o consumo atual.', 'dashboard', 'Ver no Dashboard',
+            { safety: cpuTop.mine ? 'atencao' : 'informativo', impact: saturating ? 'alto' : 'medio', filter: { kind: 'pid', pid: cpuTop.pid, name: cpuTop.name } });
     }
 
     // ------------------------------------------------------------ disco / inodes
     if (du && du.size > 0) {
         if (du.pct >= 95) {
             deduct(25);
-            push('crit', 'Disco quase cheio', du.pct + '% usado (' + fmtB(du.used) + ' de ' + fmtB(du.size) + ' em ' + du.mount + '). Comece pelos itens seguros da aba Otimizar (caches e temporários); arquivos grandes/duplicados só após conferir um a um — nada é apagado sozinho.', 'optimize', 'Limpar disco', { safety: 'atencao', impact: 'alto' });
+            push('crit', 'Disco quase cheio', du.pct + '% usado (' + fmtB(du.used) + ' de ' + fmtB(du.size) + ' em ' + du.mount + '). Comece pelos itens seguros da aba Otimizar (caches e temporários); arquivos grandes/duplicados só após conferir um a um — nada é apagado sozinho.', 'optimize', 'Limpar disco', { safety: 'atencao', impact: 'alto', filter: { kind: 'optimizeCategory', ids: ['user-cache', 'npm-cache', 'tmp-old'] } });
         } else if (du.pct >= 90) {
             deduct(15);
-            push('warn', 'Disco quase cheio', du.pct + '% usado (' + fmtB(du.avail) + ' livres em ' + du.mount + '). Libere espaço pelos itens seguros da aba Otimizar antes que vire problema.', 'optimize', 'Limpar disco', { safety: 'atencao', impact: 'alto' });
+            push('warn', 'Disco quase cheio', du.pct + '% usado (' + fmtB(du.avail) + ' livres em ' + du.mount + '). Libere espaço pelos itens seguros da aba Otimizar antes que vire problema.', 'optimize', 'Limpar disco', { safety: 'atencao', impact: 'alto', filter: { kind: 'optimizeCategory', ids: ['user-cache', 'npm-cache', 'tmp-old'] } });
         } else if (du.pct >= 85) {
             deduct(8);
-            push('warn', 'Disco se aproximando do limite', du.pct + '% usado (' + fmtB(du.avail) + ' livres). Libere espaço pelos itens seguros da aba Otimizar.', 'optimize', 'Limpar disco', { safety: 'atencao', impact: 'medio' });
+            push('warn', 'Disco se aproximando do limite', du.pct + '% usado (' + fmtB(du.avail) + ' livres). Libere espaço pelos itens seguros da aba Otimizar.', 'optimize', 'Limpar disco', { safety: 'atencao', impact: 'medio', filter: { kind: 'optimizeCategory', ids: ['user-cache', 'npm-cache', 'tmp-old'] } });
         }
     }
     if (inodes && inodes.pct >= 80) {
         deduct(inodes.pct >= 90 ? 10 : 5);
-        push('warn', 'Inodes do disco em ' + inodes.pct + '%', 'Quase sem espaço para novos arquivos em ' + inodes.mount + ' (muitos arquivos pequenos). Prefira limpar caches/temporários na aba Otimizar e revise pastas com milhares de arquivos pequenos antes de apagar qualquer coisa.', 'optimize', 'Ver Otimizar', { safety: 'atencao', impact: inodes.pct >= 90 ? 'alto' : 'medio' });
+        push('warn', 'Inodes do disco em ' + inodes.pct + '%', 'Quase sem espaço para novos arquivos em ' + inodes.mount + ' (muitos arquivos pequenos). Prefira limpar caches/temporários na aba Otimizar e revise pastas com milhares de arquivos pequenos antes de apagar qualquer coisa.', 'optimize', 'Ver Otimizar', { safety: 'atencao', impact: inodes.pct >= 90 ? 'alto' : 'medio', filter: { kind: 'optimizeCategory', ids: ['user-cache', 'npm-cache', 'tmp-old'] } });
     }
 
     // ------------------------------------------------------------ térmica / uptime / unidades
@@ -556,7 +557,7 @@ async function insights(force) {
     if (temp !== null && temp >= 75) {
         deduct(temp >= 90 ? 15 : temp >= 80 ? 10 : 5);
         push(temp >= 90 ? 'crit' : 'warn', 'Temperatura alta: ' + Math.round(temp) + ' °C',
-            'Acima de ~75 °C a CPU pode reduzir o desempenho (throttling). Verifique se as saídas de ar estão livres, feche processos pesados em Serviços e veja os sensores na aba Hardware.', 'hardware', 'Ver hardware', { safety: 'informativo', impact: temp >= 90 ? 'alto' : 'medio' });
+            'Acima de ~75 °C a CPU pode reduzir o desempenho (throttling). Verifique se as saídas de ar estão livres, feche processos pesados em Serviços e veja os sensores na aba Hardware.', 'hardware', 'Ver hardware', { safety: 'informativo', impact: temp >= 90 ? 'alto' : 'medio', filter: { kind: 'hardwareSection', id: 'hw-thermal' } });
     }
     const upDays = uptimeDays();
     if (upDays > 21) {
@@ -566,7 +567,7 @@ async function insights(force) {
     }
     if (failed > 0) {
         deduct(5);
-        push('warn', platform.failedLabel(failed), platform.failedDetail(), 'services', 'Ver serviços', { safety: 'informativo', impact: 'medio' });
+        push('warn', platform.failedLabel(failed), platform.failedDetail(), 'services', 'Ver serviços', { safety: 'informativo', impact: 'medio', filter: { kind: 'failedUnits' } });
     }
 
     // ------------------------------------------------------------ ganhos seguros de disco
@@ -581,15 +582,15 @@ async function insights(force) {
     const npmBytes = await dirSizeFast(platform.npmCacheDir());
     if (userCacheBytes >= 1e9) {
         deduct(userCacheBytes >= 5e9 ? 5 : userCacheBytes >= 3e9 ? 3 : 1);
-        push('info', 'Cache do usuário: ' + fmtB(userCacheBytes) + ' liberáveis', platform.userCacheDetail(), 'optimize', 'Limpar cache', { safety: 'seguro', impact: userCacheBytes >= 3e9 ? 'medio' : 'baixo', gainBytes: userCacheBytes });
+        push('info', 'Cache do usuário: ' + fmtB(userCacheBytes) + ' liberáveis', platform.userCacheDetail(), 'optimize', 'Limpar cache', { safety: 'seguro', impact: userCacheBytes >= 3e9 ? 'medio' : 'baixo', gainBytes: userCacheBytes, filter: { kind: 'optimizeCategory', ids: ['user-cache'] } });
     }
     if (npmBytes >= 500e6) {
-        push('info', 'Cache do npm: ' + fmtB(npmBytes) + ' liberáveis', 'Só o cache do npm (' + platform.npmCacheDir() + '); o npm baixa de novo o que for necessário. Nenhum projeto é alterado.', 'optimize', 'Limpar cache do npm', { safety: 'seguro', impact: 'baixo', gainBytes: npmBytes });
+        push('info', 'Cache do npm: ' + fmtB(npmBytes) + ' liberáveis', 'Só o cache do npm (' + platform.npmCacheDir() + '); o npm baixa de novo o que for necessário. Nenhum projeto é alterado.', 'optimize', 'Limpar cache do npm', { safety: 'seguro', impact: 'baixo', gainBytes: npmBytes, filter: { kind: 'optimizeCategory', ids: ['npm-cache'] } });
     }
 
     const tmp = (() => { try { return oldTmpFiles(); } catch (e) { return { bytes: 0, count: 0 }; } })();
     if (tmp.bytes >= 100e6) {
-        push('info', 'Temporários antigos: ' + fmtB(tmp.bytes) + ' liberáveis', platform.tmpLabel(tmp.count), 'optimize', 'Limpar temporários', { safety: 'seguro', impact: 'baixo', gainBytes: tmp.bytes });
+        push('info', 'Temporários antigos: ' + fmtB(tmp.bytes) + ' liberáveis', platform.tmpLabel(tmp.count), 'optimize', 'Limpar temporários', { safety: 'seguro', impact: 'baixo', gainBytes: tmp.bytes, filter: { kind: 'optimizeCategory', ids: ['tmp-old'] } });
     }
 
     if (ddf.available) {
@@ -597,21 +598,21 @@ async function insights(force) {
         const dockerVol = ddf.volumes ? ddf.volumes.reclaimable : 0;
         if (dockerSafe + dockerVol >= 1e9) deduct(dockerSafe + dockerVol >= 5e9 ? 8 : dockerSafe + dockerVol >= 2e9 ? 5 : 2);
         if (dockerSafe >= 1e9) {
-            push('info', 'Docker não usado: ' + fmtB(dockerSafe) + ' liberáveis', 'Imagens sem container e cache de build antigos (docker prune) — containers em execução e seus dados não são afetados.', 'optimize', 'Limpar no Otimizar', { safety: 'seguro', impact: 'medio', gainBytes: dockerSafe });
+            push('info', 'Docker não usado: ' + fmtB(dockerSafe) + ' liberáveis', 'Imagens sem container e cache de build antigos (docker prune) — containers em execução e seus dados não são afetados.', 'optimize', 'Limpar no Otimizar', { safety: 'seguro', impact: 'medio', gainBytes: dockerSafe, filter: { kind: 'optimizeCategory', ids: ['docker-images', 'docker-builder'] } });
         }
         if (dockerVol >= 1e9) {
-            push('info', 'Volumes Docker órfãos: ' + fmtB(dockerVol), 'Volumes sem nenhum container podem conter dados de projetos já removidos. Confira na aba Otimizar antes de aceitar — por isso NÃO entram no total seguro.', 'optimize', 'Revisar volumes', { safety: 'atencao', impact: 'medio', gainBytes: dockerVol });
+            push('info', 'Volumes Docker órfãos: ' + fmtB(dockerVol), 'Volumes sem nenhum container podem conter dados de projetos já removidos. Confira na aba Otimizar antes de aceitar — por isso NÃO entram no total seguro.', 'optimize', 'Revisar volumes', { safety: 'atencao', impact: 'medio', gainBytes: dockerVol, filter: { kind: 'optimizeCategory', ids: ['docker-volumes'] } });
         }
     }
 
     const journalGoal = 200 * 1024 * 1024;
     const jUExcess = Math.max(0, jU - journalGoal);
     if (platform.hasJournal() && jUExcess >= 500e6) {
-        push('info', 'Logs do usuário: ' + fmtB(jUExcess) + ' liberáveis', 'O journal do usuário pode ser reduzido à meta de 200 MB na aba Otimizar (sem sudo); os logs mais recentes são mantidos.', 'optimize', 'Otimizar logs', { safety: 'seguro', impact: 'baixo', gainBytes: jUExcess });
+        push('info', 'Logs do usuário: ' + fmtB(jUExcess) + ' liberáveis', 'O journal do usuário pode ser reduzido à meta de 200 MB na aba Otimizar (sem sudo); os logs mais recentes são mantidos.', 'optimize', 'Otimizar logs', { safety: 'seguro', impact: 'baixo', gainBytes: jUExcess, filter: { kind: 'optimizeCategory', ids: ['journal-user'] } });
     }
     if (platform.hasJournal() && jS > 1e9) {
         deduct(jS >= 3e9 ? 3 : 1);
-        push(jS >= 3e9 ? 'warn' : 'info', 'Logs do sistema ocupando ' + fmtB(jS), 'Reduzir exige sudo: na aba Otimizar há o comando pronto (journalctl --vacuum-size=200M). Nenhum log recente é apagado.', 'optimize', 'Ver comando', { safety: 'atencao', impact: 'baixo', gainBytes: Math.max(0, jS - journalGoal) });
+        push(jS >= 3e9 ? 'warn' : 'info', 'Logs do sistema ocupando ' + fmtB(jS), 'Reduzir exige sudo: na aba Otimizar há o comando pronto (journalctl --vacuum-size=200M). Nenhum log recente é apagado.', 'optimize', 'Ver comando', { safety: 'atencao', impact: 'baixo', gainBytes: Math.max(0, jS - journalGoal), filter: { kind: 'optimizeCategory', ids: ['system'] } });
     }
 
     const weight = { crit: 2, warn: 1, info: 0 };
