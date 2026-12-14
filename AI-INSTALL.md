@@ -8,8 +8,11 @@
 ## 0. Regras de segurança (leia antes de executar qualquer coisa)
 
 1. O ControlApps roda **só em `127.0.0.1` por padrão** (só esta máquina). **Nunca**
-   troque para `0.0.0.0` sem avisar o usuário — o app não tem autenticação e as APIs
-   de controle (matar processo, parar serviço/container) ficariam expostas na rede.
+   troque para `0.0.0.0` sem avisar o usuário. Se ele pedir acesso pela rede local,
+   suba com token: defina `CONTROLAPPS_TOKEN=<segredo>` no ambiente do servidor e
+   ensine-o a clicar no botão **Token** da interface e colar o mesmo valor
+   (fica só na sessão do navegador). Sem token, as APIs de controle ficariam
+   expostas para qualquer dispositivo da rede.
 2. Algumas ações exigem permissão elevada (matar processo de outro usuário:
    `sudo kill` no Linux; serviços do sistema no Windows). **Nunca eleve privilégio
    silenciosamente** (nada de `sudo`/`RunAs` automático): se uma ação falhar por
@@ -90,6 +93,7 @@ Variáveis úteis (raramente necessárias):
 |---|---|---|
 | `CONTROLAPPS_PORT` | `5555` | Porta ocupada → use outra, ex.: `5556` no mesmo comando de início |
 | `CONTROLAPPS_HOST` | `127.0.0.1` | **Não mude** sem avisar o usuário (ver seção 0) |
+| `CONTROLAPPS_TOKEN` | *(vazio)* | Só defina se o usuário for usar pela rede; nesse caso passe o mesmo valor no botão Token da interface |
 | `CONTROLAPPS_PROJECTS_DIR` | `~/projects` | Pasta de projetos da aba Apps |
 
 ## 6. (Opcional) Personalizar a aba Apps para os projetos do usuário

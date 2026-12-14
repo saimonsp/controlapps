@@ -1,6 +1,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { execFile } = require('child_process');
 const apps = require('./apps');
 const smart = require('./smart');
@@ -8,6 +9,47 @@ const platform = require('./platform');
 
 const PORT = parseInt(process.env.CONTROLAPPS_PORT || '5555', 10);
 const HOST = process.env.CONTROLAPPS_HOST || '127.0.0.1';
+// Token opcional de autenticação para as APIs (CONTROLAPPS_TOKEN). Sem ele, o
+// comportamento padrão continua: só quem roda na própria máquina usa (127.0.0.1).
+const TOKEN = process.env.CONTROLAPPS_TOKEN || '';
+const CONTROL_PATHS = new Set(['/api/kill', '/api/restart-port', '/api/control', '/api/docker-control', '/api/apps-control', '/api/optimize/run']);
+const RATE_LIMIT = 30, RATE_WINDOW_MS = 60000;
+const rateHits = new Map();
+
+function tokenMatches(got) {
+    if (!TOKEN || !got) return false;
+    const a = Buffer.from(String(got)), b = Buffer.from(TOKEN);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function authorized(req) {
+    if (!TOKEN) return true;
+    const h = String(req.headers.authorization || '');
+    if (h.startsWith('Bearer ') && tokenMatches(h.slice(7))) return true;
+    return tokenMatches(req.headers['x-controlapps-token'] || '');
+}
+function isRateLimited(req) {
+    if (req.method !== 'POST') return false;
+    let p = req.url || '';
+    try { p = new URL(p, 'http://localhost').pathname; } catch (e) { /* usa cru */ }
+    if (!CONTROL_PATHS.has(p)) return false;
+    const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
+    const now = Date.now();
+    const arr = (rateHits.get(ip) || []).filter(t => now - t < RATE_WINDOW_MS);
+    if (arr.length >= RATE_LIMIT) { rateHits.set(ip, arr); return true; }
+    arr.push(now); rateHits.set(ip, arr);
+    return false;
+}
+// Log de ações de controle em .run/actions.log (uma linha JSON por ação).
+function logAction(req, action, detail, ok) {
+    try {
+        const dir = path.join(__dirname, '.run');
+        fs.mkdirSync(dir, { recursive: true });
+        const file = path.join(dir, 'actions.log');
+        try { if (fs.statSync(file).size > 1000000) fs.writeFileSync(file, ''); } catch (e) { /* novo */ }
+        const ip = (req.socket && req.socket.remoteAddress) || '';
+        fs.appendFileSync(file, JSON.stringify({ ts: new Date().toISOString(), ip, action, detail, ok: !!ok }) + '\n');
+    } catch (e) { /* ignore */ }
+}
 const MIME = {
     '.html': 'text/html; charset=utf-8',
     '.css': 'text/css; charset=utf-8',
@@ -34,6 +76,19 @@ const server = http.createServer((req, res) => {
         res.writeHead(200);
         res.end();
         return;
+    }
+
+    if (String(req.url || '').startsWith('/api/')) {
+        if (!authorized(req)) {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'não autorizado: defina CONTROLAPPS_TOKEN no servidor e informe o token no botão Token da interface' }));
+            return;
+        }
+        if (isRateLimited(req)) {
+            res.writeHead(429, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, message: 'Muitas ações em pouco tempo. Aguarde alguns segundos e tente novamente.' }));
+            return;
+        }
     }
 
     if (req.url === '/api/system') {
@@ -87,6 +142,7 @@ const server = http.createServer((req, res) => {
                     return;
                 }
                 platform.killPid(Number(pid)).then(r => {
+                    logAction(req, 'kill', 'pid=' + pid, r.success);
                     res.writeHead(200, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify(r));
                 });
@@ -110,6 +166,7 @@ const server = http.createServer((req, res) => {
                     return;
                 }
                 platform.killPid(Number(pid)).then(r => {
+                    logAction(req, 'restart-port', 'pid=' + pid, r.success);
                     res.writeHead(200, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({
                         success: r.success,
@@ -141,6 +198,7 @@ const server = http.createServer((req, res) => {
                     return;
                 }
                 platform.controlService(action, service, scope === 'user' ? 'user' : 'system').then(r => {
+                    logAction(req, 'control', action + ' ' + service + ' (' + (scope === 'user' ? 'user' : 'system') + ')', r.success);
                     res.writeHead(200, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify(r));
                 }).catch(err => {
@@ -194,6 +252,7 @@ const server = http.createServer((req, res) => {
                 return;
             }
             execFile('docker', [action, String(container)], { timeout: 60000 }, (err, stdout, stderr) => {
+                logAction(req, 'docker-control', action + ' ' + container, !err);
                 const detail = (stderr || stdout || '').trim();
                 if (err) {
                     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -240,6 +299,7 @@ const server = http.createServer((req, res) => {
                 return;
             }
             apps.controlApp(id, action).then(r => {
+                logAction(req, 'apps-control', action + ' ' + id, r.success);
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify(r));
             }).catch(e => {
@@ -279,6 +339,7 @@ const server = http.createServer((req, res) => {
                 return;
             }
             smart.runCleanup(actions).then(r => {
+                logAction(req, 'optimize/run', actions.map(a => a.type).join(',') + ' freed=' + r.totalFreed, (r.results || []).every(x => x.ok));
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ success: true, ...r }));
             }).catch(e => {

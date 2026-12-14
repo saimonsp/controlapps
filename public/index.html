@@ -393,6 +393,7 @@
             <div class="sys-badge"><i class="fas fa-desktop"></i> <span id="osName">Linux</span></div>
             <div class="sys-badge"><i class="fas fa-clock"></i> <span id="uptime">--</span></div>
             <div class="sys-badge" role="status"><span class="conn-dot" id="connDot"></span> <span id="connText">Conectando…</span></div>
+            <button class="tool-btn" id="tokenBtn" onclick="setToken()" title="Token de acesso (só se o servidor foi iniciado com CONTROLAPPS_TOKEN)"><i class="fas fa-lock" aria-hidden="true"></i> Token</button>
         </div>
     </div>
 
@@ -605,6 +606,26 @@
         let lastSvcSig = '';
         let showAllSvc = false;
         let confirmResolve = null, lastFocus = null;
+
+        // Token opcional (CONTROLAPPS_TOKEN no servidor): injeta o header nas chamadas /api/*.
+        const __fetch = window.fetch.bind(window);
+        window.fetch = function(u, o) {
+            o = o || {};
+            const t = sessionStorage.getItem('ca_token');
+            if (t && String(u).startsWith('/api/')) {
+                o = { ...o, headers: { ...(o.headers || {}), 'Authorization': 'Bearer ' + t } };
+            }
+            return __fetch(u, o);
+        };
+        function setToken() {
+            const cur = sessionStorage.getItem('ca_token') || '';
+            const t = window.prompt('Token de acesso do ControlApps (o mesmo de CONTROLAPPS_TOKEN no servidor). Deixe vazio para remover:', cur);
+            if (t === null) return;
+            if (t) sessionStorage.setItem('ca_token', t.trim()); else sessionStorage.removeItem('ca_token');
+            toast(t ? 'Token salvo para esta sessão.' : 'Token removido.', true);
+            refreshAll();
+            loadInsights();
+        }
 
         function esc(v) {
             return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
