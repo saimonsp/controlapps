@@ -30,7 +30,7 @@ Plano: **uma única base Node puro, zero dependência nova** (sem Electron/frame
 - [x] Apps no Windows: `iniciar.bat`/`app.bat`/`start.bat`/`run.bat`, venv em `venv\Scripts\python.exe`, `python` (não `python3`), `npm`/`pnpm` via `cmd.exe`, serviço do Windows (`sc.exe`) quando configurado substitui unidade systemd nas checagens de dependências, parar via `taskkill /T`; `apps.json` aceita `"dir": "~/projects"` (já ajustado no arquivo versionado)
 - [x] Execução no Windows: `node server.js` continua sendo o caminho principal; `scripts/windows/start-controlapps.bat` para duplo clique; logon automático via Agendador de Tarefas fica **manual/opcional** (documentado no README, desligado por padrão)
 - [x] Smoke automatizado local: `npm test` (`scripts/test-platform.js`) valida parsers em qualquer SO e sobe o servidor (`/api/os`, `/api/system`, `/api/insights`) — pronto para CI `ubuntu-latest` + `windows-latest`
-- [ ] **Teste final em máquina Windows real** (pendente de hardware): abrir Dashboard/Serviços/Hardware/Apps/Otimizar, encerrar processo próprio, iniciar/parar um serviço sem admin e um app Node/Python — só então declarar paridade total (a CI `windows-latest` cobre sintaxe/parsers/boot HTTP, mas não sessão interativa/admin reais)
+- [ ] **Teste final em máquina Windows real** (voluntários testando): acompanhamento no issue #8 do repo público (https://github.com/saimonsp/controlapps/issues/8, fixado) com o guia `TESTING-WINDOWS.md` e template “Teste no Windows” — fechar quando ≥2 máquinas (idealmente Win10+Win11) concluírem o checklist sem falhas bloqueantes (a CI `windows-latest` cobre sintaxe/parsers/boot HTTP, mas não sessão interativa/admin reais)
 
 ## Concluído na 1.13.0
 
