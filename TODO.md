@@ -6,7 +6,6 @@ _Atualizado em 2026-12-13 (pós-publicação): **repo público `github.com/saimo
 
 - [x] **PR #1 `develop → main` mergeado** (`6b2f624`, via `--admin`): os eventos push/pull_request não geraram runs no repo novo (checks do PR ficaram “não reportados”), mas o `workflow_dispatch` no mesmo SHA passou ubuntu+windows antes do merge; CI da `main` confirmada verde também via dispatch
 - [x] **Trigger push/pull_request investigado**: no repo público novo, push (HTTPS, SSH e via API) e PR não geram evento/run (confirmado com branch de teste `feature/ci-trigger-check`, já apagada); o mesmo push no repo privado antigo dispara normalmente — parece anomalia/limitação do repo recém-criado no GitHub. **Workaround vigente**: validar com `gh workflow run smoke.yml --ref <branch>` (verde ubuntu+windows) e mergear PRs com `--admin` (bypass da ruleset só via PR). Revisitar se o GitHub normalizar os eventos
-- [ ] **Teste final em máquina Windows real com sessão interativa/admin** (pendente de hardware): Dashboard/Serviços/Hardware/Apps/Otimizar, encerrar processo próprio, iniciar/parar serviço sem admin e app Node/Python — então declarar paridade total
 
 - [x] Diff revisado e commitado seguindo gitflow: `feature/windows-linux-loaders` → `develop` → release `1.8.0` na `main` (tag `v1.8.0`)
 - [x] Regressão da camada multiplataforma no Linux (2026-12-13): sintaxe de todos os arquivos OK; `npm test` OK (parsers netstat/tasklist/CPU + boot `/api/os`/`/api/system`/`/api/insights`); HTTP 200 em todos os GETs; `/api/optimize/scan` completo OK; validações 400 mantidas
@@ -32,6 +31,13 @@ Plano: **uma única base Node puro, zero dependência nova** (sem Electron/frame
 - [x] Execução no Windows: `node server.js` continua sendo o caminho principal; `scripts/windows/start-controlapps.bat` para duplo clique; logon automático via Agendador de Tarefas fica **manual/opcional** (documentado no README, desligado por padrão)
 - [x] Smoke automatizado local: `npm test` (`scripts/test-platform.js`) valida parsers em qualquer SO e sobe o servidor (`/api/os`, `/api/system`, `/api/insights`) — pronto para CI `ubuntu-latest` + `windows-latest`
 - [ ] **Teste final em máquina Windows real** (pendente de hardware): abrir Dashboard/Serviços/Hardware/Apps/Otimizar, encerrar processo próprio, iniciar/parar um serviço sem admin e um app Node/Python — só então declarar paridade total (a CI `windows-latest` cobre sintaxe/parsers/boot HTTP, mas não sessão interativa/admin reais)
+
+## Concluído na 1.13.0
+
+- [x] **Alertas de uso sustentado**: médias do histórico (≥20 amostras/≥10 min) viram insights de pressão sustentada com destino filtrado
+- [x] **Monitorar múltiplos servidores**: config local `servers.local.json` + proxy por ID configurado + seletor no Dashboard
+- [x] **WebSocket para atualização em tempo real**: `/ws` com tick de 5s (stdlib, token via query) e cliente com reconexão
+- [x] **Terminal web integrado (seguro por padrão)**: desligado salvo `CONTROLAPPS_TERMINAL=1` **e** token definidos; timeout/saída limitada/log de ações
 
 ## Concluído na 1.12.0
 
@@ -107,8 +113,4 @@ Plano: **uma única base Node puro, zero dependência nova** (sem Electron/frame
 ## Prioridade média
 
 ## Prioridade baixa / ideias
-- [ ] Alertas de uso de recursos (CPU/RAM sustentados)
-- [ ] Monitorar múltiplos servidores
-- [ ] Terminal web integrado
-- [ ] WebSocket para atualização em tempo real
 - [x] Testes automatizados (smoke dos endpoints) — `npm test` (`scripts/test-platform.js`) criado na 1.8.0; CI ligada no GitHub Actions (ubuntu+windows) e exigida por ruleset na `main`

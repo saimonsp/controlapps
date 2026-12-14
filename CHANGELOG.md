@@ -1,5 +1,16 @@
 # Changelog - ControlApps
 
+## [1.13.0] - 2026-12-14
+
+### Adicionado
+- **Alertas de uso sustentado**: a partir do histórico de amostras do servidor, insights alertam pressão sustentada de CPU/memória (médias ≥85% por ≥10 min, combinadas viram alerta crítico único) com destino filtrado no Dashboard
+- **Monitorar múltiplos servidores**: `servers.local.json` lista outras instâncias (`{name,url,token}`); `GET /api/servers` e o proxy `GET /api/servers/:id/system` (só IDs configurados) alimentam o seletor de servidor no Dashboard
+- **WebSocket `/ws`**: push de tick a cada 5s para o Dashboard se atualizar (handshake RFC6455 só com stdlib, token via query quando ativo, reconexão automática no cliente)
+- **Terminal web (desligado por padrão)**: painel na interface + `POST /api/terminal/run` só com `CONTROLAPPS_TERMINAL=1` **e** `CONTROLAPPS_TOKEN` definidos (timeout de 30s, saída limitada, ação registrada no log)
+
+### Alterado
+- `package.json` na versão 1.13.0
+
 ## [1.12.0] - 2026-12-14
 
 ### Adicionado

@@ -8,7 +8,10 @@ const assert = require('assert');
 const { spawn } = require('child_process');
 const http = require('http');
 
+const net = require('net');
+const crypto = require('crypto');
 const common = require('../platform/common');
+const smart = require('../smart');
 const platform = require('../platform');
 
 function get(port, path, headers) {
@@ -89,6 +92,13 @@ async function main() {
     assert.ok(platform.id === 'windows' || platform.id === 'linux', 'platform id');
     assert.ok(Array.isArray(platform.tmpRoots()) && platform.tmpRoots().length > 0, 'tmpRoots');
     assert.ok(typeof platform.getOsName() === 'string' && platform.getOsName().length > 0, 'getOsName');
+    // Alertas sustentados: janela fabricada de 30 min em 90% -> um único alerta crit (both)
+    const nowF = Date.now();
+    const fakeSamples = Array.from({ length: 30 }, (_, i) => ({ t: nowF - (29 - i) * 60000, cpu: 90, mem: 88 }));
+    const al = smart.sustainedAlerts(fakeSamples, nowF);
+    assert.strictEqual(al.length, 1, 'alerta sustentado combinado único');
+    assert.strictEqual(al[0].kind, 'both');
+    assert.deepStrictEqual(smart.sustainedAlerts(fakeSamples.slice(-3), nowF), [], 'janela curta não alerta');
     const launch = await platform.getProcessLaunchInfo(process.pid);
     assert.ok(launch && ((launch.argv && launch.argv.length > 0) || (launch.commandLine && launch.commandLine.length > 0)), 'getProcessLaunchInfo do próprio processo');
 
@@ -130,6 +140,9 @@ async function main() {
         for (const needle of ['hostname', 'cpu', 'memoria', 'porta', 'servico', 'insights']) {
             assert.ok(csv.body.includes(needle), 'CSV deve conter a seção: ' + needle);
         }
+        // Terminal desligado por padrão (instância principal sem CONTROLAPPS_TERMINAL)
+        const termOff = await postJson(port, '/api/terminal/run', { command: 'echo oi' });
+        assert.strictEqual(termOff.status, 403, 'terminal desligado -> 403: ' + termOff.body.slice(0, 120));
         const zmb = pins.insights.find(i => i.filter && i.filter.kind === 'zombie');
         if (zmb) assert.strictEqual(zmb.tab, 'services');
         // --- token opcional + rate limiting + log de ações (segunda instância) ---
@@ -156,6 +169,42 @@ async function main() {
                 lastStatus = (await postJson(tport, '/api/control', { action: 'bogus', service: 'x' }, auth)).status;
             }
             assert.strictEqual(lastStatus, 429, 'rate limit deve barrar após 30 ações/min (recebido ' + lastStatus + ')');
+            // Multi-servidor: main (5556) faz proxy para a instância com token (5557)
+            const fs0 = require('fs');
+            const servPath = require('path').join(__dirname, '..', 'servers.local.json');
+            const hadServ = fs0.existsSync(servPath);
+            const prevServ = hadServ ? fs0.readFileSync(servPath, 'utf8') : null;
+            try {
+                fs0.writeFileSync(servPath, JSON.stringify({ servers: [{ name: 'Segundo Teste', url: 'http://127.0.0.1:' + tport, token: 'token-de-teste' }] }));
+                const prox = await get(port, '/api/servers/segundo-teste/system');
+                assert.strictEqual(prox.status, 200, 'proxy multi-servidor -> ' + prox.body.slice(0, 200));
+                assert.strictEqual(JSON.parse(prox.body).serverName, 'Segundo Teste');
+            } finally {
+                if (hadServ) fs0.writeFileSync(servPath, prevServ); else { try { fs0.unlinkSync(servPath); } catch (e) { /* ignore */ } }
+            }
+            // WebSocket: handshake 101 + primeiro frame de tick
+            const wsData = await new Promise((resolve, reject) => {
+                const sock = net.connect(tport, '127.0.0.1', () => {
+                    const key = crypto.randomBytes(16).toString('base64');
+                    sock.write('GET /ws HTTP/1.1\r\nHost: 127.0.0.1:' + tport + '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ' + key + '\r\nSec-WebSocket-Version: 13\r\n\r\n');
+                    // token via header não vale p/ WS de navegador; usa query na URL abaixo
+                });
+                let buf = '';
+                const to = setTimeout(() => { sock.destroy(); reject(new Error('timeout WS')); }, 8000);
+                sock.on('data', c => { buf += c.toString('utf8'); if (buf.includes('101') && buf.includes('tick')) { clearTimeout(to); sock.destroy(); resolve(buf); } });
+                sock.on('error', e => { clearTimeout(to); reject(e); });
+                // reconecta com token na query (o primeiro connect acima é substituído)
+                sock.destroy();
+                clearTimeout(to);
+                const sock2 = net.connect(tport, '127.0.0.1', () => {
+                    const key = crypto.randomBytes(16).toString('base64');
+                    sock2.write('GET /ws?token=token-de-teste HTTP/1.1\r\nHost: 127.0.0.1:' + tport + '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ' + key + '\r\nSec-WebSocket-Version: 13\r\n\r\n');
+                });
+                const to2 = setTimeout(() => { sock2.destroy(); reject(new Error('timeout WS (com token)')); }, 8000);
+                sock2.on('data', c => { buf += c.toString('utf8'); if (buf.includes('101') && buf.includes('tick')) { clearTimeout(to2); sock2.destroy(); resolve(buf); } });
+                sock2.on('error', e => { clearTimeout(to2); reject(e); });
+            });
+            assert.ok(wsData.includes('101 Switching Protocols'), 'WS handshake 101');
             const fs = require('fs');
             const log = fs.existsSync(require('path').join(__dirname, '..', '.run', 'actions.log'))
                 ? fs.readFileSync(require('path').join(__dirname, '..', '.run', 'actions.log'), 'utf8') : '';
