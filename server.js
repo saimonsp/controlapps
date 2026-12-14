@@ -131,6 +131,59 @@ const MIME = {
     '.ttf': 'font/ttf',
 };
 
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+
+// Reinicia de verdade: captura o comando atual do processo, encerra e sobe de
+// novo igual, conferindo se a porta volta a escutar (ou se o PID novo vive).
+async function restartProcess(pid, requestedPort) {
+    const n = Number(pid);
+    let info = null;
+    try { info = await platform.getProcessLaunchInfo(n); } catch (e) { /* sem leitura: só encerra */ }
+    let ports = [];
+    try {
+        const lst = await platform.listListeningPorts();
+        ports = (lst || []).filter(p => Number(p.pid) === n).map(p => Number(p.port));
+    } catch (e) { /* ignore */ }
+    if (Number.isFinite(Number(requestedPort)) && Number(requestedPort) > 0) ports = [...new Set([Number(requestedPort), ...ports])];
+    ports = ports.filter(p => Number.isFinite(p) && p > 0);
+
+    const killed = await platform.killPid(n);
+    if (!killed.success) return killed;
+    if (!info) {
+        return { success: true, message: `Processo ${n} encerrado (não foi possível identificar o comando para religar; reinicie manualmente)` };
+    }
+    await sleepMs(800);
+    let child;
+    try {
+        const logFile = path.join(__dirname, '.run', 'restarts.log');
+        try { fs.mkdirSync(path.join(__dirname, '.run'), { recursive: true }); } catch (e) { /* ignore */ }
+        child = platform.spawnProcess(info, logFile);
+    } catch (e) {
+        return { success: false, message: `Processo ${n} encerrado, mas falhou ao reiniciar: ${e.message}. Reinicie manualmente.` };
+    }
+    const newPid = child.pid;
+    if (ports.length) {
+        const deadline = Date.now() + 6000;
+        while (Date.now() < deadline) {
+            await sleepMs(400);
+            try {
+                const lst = await platform.listListeningPorts();
+                if ((lst || []).some(p => ports.includes(Number(p.port)))) {
+                    return { success: true, message: `Processo ${n} reiniciado (novo PID ${newPid}, porta ${ports[0]} de volta)` };
+                }
+            } catch (e) { /* tenta de novo */ }
+        }
+        return { success: false, message: `Processo ${n} encerrado e novo processo ${newPid} iniciado, mas a porta ${ports[0]} não voltou a escutar em 6s. Verifique o log em .run/restarts.log` };
+    }
+    await sleepMs(500);
+    try {
+        await platform.getProcessLaunchInfo(newPid);
+    } catch (e) {
+        return { success: false, message: `Processo ${n} encerrado, mas o novo processo ${newPid} não permaneceu rodando. Verifique .run/restarts.log` };
+    }
+    return { success: true, message: `Processo ${n} reiniciado (novo PID ${newPid})` };
+}
+
 const server = http.createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -224,19 +277,19 @@ const server = http.createServer((req, res) => {
         req.on('data', chunk => body += chunk);
         req.on('end', () => {
             try {
-                const { pid } = JSON.parse(body);
+                const { pid, port } = JSON.parse(body);
                 if (!pid || isNaN(pid)) {
                     res.writeHead(400, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({ success: false, message: 'PID inválido' }));
                     return;
                 }
-                platform.killPid(Number(pid)).then(r => {
-                    logAction(req, 'restart-port', 'pid=' + pid, r.success);
+                restartProcess(Number(pid), port).then(r => {
+                    logAction(req, 'restart-port', 'pid=' + pid + (port ? ' porta=' + port : ''), r.success);
                     res.writeHead(200, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({
-                        success: r.success,
-                        message: r.success ? r.message : (r.message + ' (reinicie manualmente se necessário)'),
-                    }));
+                    res.end(JSON.stringify(r));
+                }).catch(err => {
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ success: false, message: 'Erro ao reiniciar: ' + err.message }));
                 });
             } catch (e) {
                 res.writeHead(400, { 'Content-Type': 'application/json' });

@@ -8,7 +8,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const {
     execP, fmtSize, cpuUsageFromTimes, parseNetstatAno,
     parseTasklistCsv, parsePsJson, isDir, PORT_SIGNATURES,
@@ -491,6 +491,30 @@ async function listServices() {
 
 function listZombies() { return []; }
 
+// Informações para relançar um processo igual (linha de comando via CIM).
+// O Windows não expõe o cwd de outro processo: usa-se o cwd do servidor.
+async function getProcessLaunchInfo(pid) {
+    const rows = await psArray('launch' + pid, 0, `Get-CimInstance Win32_Process -Filter "ProcessId = ${Number(pid)}" | Select-Object CommandLine, ExecutablePath | ConvertTo-Json -Depth 2 -Compress`, 10000);
+    const r = rows[0];
+    if (!r || !r.CommandLine) throw new Error('processo ' + pid + ' sem CommandLine legível');
+    return { commandLine: String(r.CommandLine), cwd: process.cwd(), env: {} };
+}
+
+function spawnProcess(info, logFile) {
+    let fd = null;
+    try { fd = fs.openSync(logFile, 'a'); } catch (e) { /* ignore */ }
+    const child = spawn(process.env.ComSpec || 'cmd.exe', ['/c', info.commandLine], {
+        cwd: info.cwd || process.cwd(),
+        detached: true,
+        windowsHide: true,
+        stdio: ['ignore', fd === null ? 'ignore' : fd, fd === null ? 'ignore' : fd],
+        env: { ...process.env, ...(info.env || {}) },
+    });
+    if (fd !== null) { try { fs.closeSync(fd); } catch (e) { /* ignore */ } }
+    child.unref();
+    return child;
+}
+
 function scRun(action, service) {
     return new Promise(resolve => {
         execFile('sc.exe', [action, String(service)], { timeout: 30000, windowsHide: true }, (err, stdout, stderr) => {
@@ -662,7 +686,7 @@ function hasJournal() { return false; }
 module.exports = {
     id: 'windows', isWindows: true, cpuLoadKind: 'usage',
     getSystem, getHardware, getOsName, listServices, controlService, killPid,
-    readMemInfo, topMemory, getProcessRss, killProcess, topCpuProcess,
+    readMemInfo, topMemory, getProcessRss, killProcess, topCpuProcess, getProcessLaunchInfo, spawnProcess,
     failedUnits, failedLabel, failedDetail, maxTempC, uptimeDays, cpuLoad,
     diskUsage, inodeUsage, dirSizeFast, journalUsage, vacuumJournalUser,
     systemLogInfo, freeMemCache, killTree, listProcesses, listListeningPorts,

@@ -1,5 +1,16 @@
 # Changelog - ControlApps
 
+## [1.12.0] - 2026-12-14
+
+### Adicionado
+- **Reiniciar de verdade o processo de uma porta**: o botão virou **Reiniciar** e o endpoint captura comando/cwd/ambiente do processo (`/proc` no Linux, CIM no Windows), encerra e sobe de novo igual, conferindo se a porta volta a escutar (saída em `.run/restarts.log`); sem comando legível, apenas encerra e avisa para religar manualmente
+
+### Corrigido
+- `killPid` no Linux tenta o encerramento direto primeiro (processo do próprio usuário dispensa `sudo`, que falhava sem TTY) e só cai para `sudo kill -9` sem permissão
+
+### Alterado
+- `package.json` na versão 1.12.0
+
 ## [1.11.0] - 2026-12-14
 
 ### Adicionado
