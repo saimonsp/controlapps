@@ -12,39 +12,13 @@ const HOST = process.env.CONTROLAPPS_HOST || '127.0.0.1';
 // Token opcional de autenticação para as APIs (CONTROLAPPS_TOKEN). Sem ele, o
 // comportamento padrão continua: só quem roda na própria máquina usa (127.0.0.1).
 const TOKEN = process.env.CONTROLAPPS_TOKEN || '';
-const CONTROL_PATHS = new Set(['/api/kill', '/api/restart-port', '/api/control', '/api/docker-control', '/api/apps-control', '/api/optimize/run']);
+const CONTROL_PATHS = new Set(['/api/kill', '/api/restart-port', '/api/control', '/api/docker-control', '/api/apps-control', '/api/optimize/run', '/api/terminal/run']);
 const RATE_LIMIT = 30, RATE_WINDOW_MS = 60000;
-// Histórico de CPU/memória: amostras a cada chamada de /api/system (a UI busca
-// a cada 5s), últimos 30 min em memória e persistidas em .run/history.json.
-const HIST_MAX_SAMPLES = 360, HIST_MAX_AGE_MS = 30 * 60000;
-const histState = { samples: [], lastSave: 0 };
-function loadHistory() {
-    try {
-        const raw = JSON.parse(fs.readFileSync(path.join(__dirname, '.run', 'history.json'), 'utf8'));
-        const cutoff = Date.now() - HIST_MAX_AGE_MS;
-        histState.samples = (Array.isArray(raw.samples) ? raw.samples : [])
-            .filter(x => x && Number.isFinite(x.t) && x.t >= cutoff && Number.isFinite(x.cpu) && Number.isFinite(x.mem))
-            .slice(-HIST_MAX_SAMPLES);
-    } catch (e) { histState.samples = []; }
-}
+// Histórico de CPU/memória compartilhado com os insights (history.js).
+const history = require('./history');
 function recordSample(data) {
-    try {
-        const cpu = Number(data && data.cpu && data.cpu.usage) || 0;
-        const mem = Number(data && data.memory && data.memory.percent) || 0;
-        histState.samples.push({ t: Date.now(), cpu, mem });
-        const cutoff = Date.now() - HIST_MAX_AGE_MS;
-        while (histState.samples.length && (histState.samples[0].t < cutoff || histState.samples.length > HIST_MAX_SAMPLES)) histState.samples.shift();
-        if (Date.now() - histState.lastSave > 30000) {
-            histState.lastSave = Date.now();
-            try {
-                fs.mkdirSync(path.join(__dirname, '.run'), { recursive: true });
-                fs.writeFileSync(path.join(__dirname, '.run', 'history.json'), JSON.stringify({ samples: histState.samples }));
-            } catch (e) { /* ignore */ }
-        }
-        return histState.samples;
-    } catch (e) { return histState.samples; }
+    return history.recordSample(Number(data && data.cpu && data.cpu.usage) || 0, Number(data && data.memory && data.memory.percent) || 0);
 }
-loadHistory();
 
 function csvEscape(v) {
     const s = String(v == null ? '' : v);
@@ -182,6 +156,81 @@ async function restartProcess(pid, requestedPort) {
         return { success: false, message: `Processo ${n} encerrado, mas o novo processo ${newPid} não permaneceu rodando. Verifique .run/restarts.log` };
     }
     return { success: true, message: `Processo ${n} reiniciado (novo PID ${newPid})` };
+}
+
+// ------------------------------------------------------------ multi-servidor
+// Config local (servers.local.json, ignorado pelo git) com outras instâncias
+// do ControlApps para monitorar daqui. O proxy só aceita IDs configurados
+// (nada de URL arbitrária vinda do pedido).
+function loadServersConfig() {
+    let cfg = null;
+    for (const f of ['servers.local.json', 'servers.json']) {
+        try { cfg = JSON.parse(fs.readFileSync(path.join(__dirname, f), 'utf8')); break; } catch (e) { /* próximo */ }
+    }
+    const list = Array.isArray(cfg) ? cfg : (cfg && Array.isArray(cfg.servers) ? cfg.servers : []);
+    const out = [];
+    const used = new Set();
+    list.forEach(sv => {
+        if (!sv || typeof sv.name !== 'string' || typeof sv.url !== 'string') return;
+        let u;
+        try { u = new URL(sv.url); } catch (e) { return; }
+        if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return;
+        let id = sv.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'servidor';
+        let base = id, n = 2;
+        while (used.has(id)) id = base + '-' + (n++);
+        used.add(id);
+        out.push({ id, name: sv.name, url: u.toString().replace(/\/$/, ''), token: typeof sv.token === 'string' ? sv.token : '' });
+    });
+    return out;
+}
+
+async function proxyServerSystem(id) {
+    const target = loadServersConfig().find(x => x.id === id);
+    if (!target) return { status: 404, body: { error: 'servidor não configurado: ' + id } };
+    try {
+        const headers = {};
+        if (target.token) headers.Authorization = 'Bearer ' + target.token;
+        const resp = await fetch(target.url + '/api/system', { headers, signal: AbortSignal.timeout(8000) });
+        const text = await resp.text();
+        if (!resp.ok) return { status: 502, body: { error: 'servidor ' + target.name + ' respondeu HTTP ' + resp.status, detail: text.slice(0, 200) } };
+        const data = JSON.parse(text);
+        data.serverName = target.name;
+        return { status: 200, body: data };
+    } catch (e) {
+        return { status: 502, body: { error: 'não foi possível alcançar ' + target.name + ' (' + target.url + '): ' + e.message } };
+    }
+}
+
+// ------------------------------------------------------------ terminal web (desligado por padrão)
+// Só com CONTROLAPPS_TERMINAL=1 **e** CONTROLAPPS_TOKEN definida: roda o
+// comando via shell do SO com timeout e captura limitada da saída.
+const TERMINAL_ENABLED = process.env.CONTROLAPPS_TERMINAL === '1';
+function runTerminalCommand(command) {
+    return new Promise(resolve => {
+        const spec = platform.shellSpec();
+        execFile(spec.file, [...spec.prefix, command], { timeout: 30000, maxBuffer: 1024 * 1024, windowsHide: true, cwd: process.cwd() }, (err, stdout, stderr) => {
+            resolve({
+                success: !err,
+                exitCode: err ? (typeof err.code === 'number' ? err.code : null) : 0,
+                stdout: String(stdout || '').slice(0, 20000),
+                stderr: String(stderr || '').slice(0, 20000),
+                message: err ? (err.killed ? 'tempo limite excedido (30s)' : 'comando falhou') : 'ok',
+            });
+        });
+    });
+}
+
+// ------------------------------------------------------------ WebSocket mínimo (/ws)
+// Push de "tick" a cada 5s para o Dashboard atualizar sem polling próprio.
+// Handshake RFC6455 com crypto do stdlib; frames do cliente só para close/ping.
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+function wsFrame(text, opcode) {
+    const payload = Buffer.from(String(text), 'utf8');
+    let header;
+    if (payload.length < 126) header = Buffer.from([0x80 | (opcode || 1), payload.length]);
+    else if (payload.length < 65536) { header = Buffer.alloc(4); header[0] = 0x80 | (opcode || 1); header[1] = 126; header.writeUInt16BE(payload.length, 2); }
+    else { header = Buffer.alloc(10); header[0] = 0x80 | (opcode || 1); header[1] = 127; header.writeBigUInt64BE(BigInt(payload.length), 2); }
+    return Buffer.concat([header, payload]);
 }
 
 const server = http.createServer((req, res) => {
@@ -481,6 +530,58 @@ const server = http.createServer((req, res) => {
         return;
     }
 
+    if (req.url === '/api/servers' && req.method === 'GET') {
+        const remotes = loadServersConfig().map(x => ({ id: x.id, name: x.name, url: x.url, local: false }));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ servers: [{ id: 'local', name: 'Este PC', url: '', local: true }, ...remotes] }));
+        return;
+    }
+
+    if (String(req.url || '').startsWith('/api/servers/') && req.method === 'GET') {
+        let sid = '';
+        try { sid = decodeURIComponent(new URL(req.url, 'http://localhost').pathname.slice('/api/servers/'.length).split('/')[0]); } catch (e) { /* ignore */ }
+        proxyServerSystem(sid).then(r => {
+            res.writeHead(r.status, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(r.body));
+        });
+        return;
+    }
+
+    if (req.url === '/api/terminal/run' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => body += chunk);
+        req.on('end', () => {
+            if (!TERMINAL_ENABLED) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'Terminal web desligado. Para habilitar: CONTROLAPPS_TERMINAL=1 no servidor (e CONTROLAPPS_TOKEN definido).' }));
+                return;
+            }
+            if (!TOKEN) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'Terminal exige autenticação: defina CONTROLAPPS_TOKEN no servidor.' }));
+                return;
+            }
+            let parsed;
+            try { parsed = JSON.parse(body); } catch (e) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
+                return;
+            }
+            const command = String(parsed.command || '');
+            if (!command.trim() || command.length > 2000) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, message: 'Comando inválido' }));
+                return;
+            }
+            runTerminalCommand(command).then(r => {
+                logAction(req, 'terminal', command.slice(0, 80), r.success);
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify(r));
+            });
+        });
+        return;
+    }
+
     if (req.url === '/api/export.csv' && req.method === 'GET') {
         buildReportCsv().then(csv => {
             const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
@@ -522,6 +623,46 @@ const server = http.createServer((req, res) => {
         res.writeHead(200, headers);
         res.end(data);
     });
+});
+
+server.on('upgrade', (req, socket) => {
+    let pathname = '', tokenQ = '';
+    try {
+        const u = new URL(req.url || '', 'http://localhost');
+        pathname = u.pathname; tokenQ = u.searchParams.get('token') || '';
+    } catch (e) { /* ignore */ }
+    if (pathname !== '/ws') { socket.destroy(); return; }
+    if (TOKEN && !tokenMatches(tokenQ) && !tokenMatches(String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')) && !tokenMatches(req.headers['x-controlapps-token'] || '')) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return;
+    }
+    const key = req.headers['sec-websocket-key'];
+    if (!key) { socket.destroy(); return; }
+    const accept = crypto.createHash('sha1').update(String(key) + WS_GUID).digest('base64');
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    const tick = () => { try { if (!socket.destroyed) socket.write(wsFrame(JSON.stringify({ type: 'tick', ts: Date.now() }))); } catch (e) { /* ignore */ } };
+    tick();
+    const timer = setInterval(tick, 5000);
+    let buf = Buffer.alloc(0);
+    const cleanup = () => { clearInterval(timer); try { socket.destroy(); } catch (e) { /* ignore */ } };
+    socket.on('data', chunk => {
+        buf = Buffer.concat([buf, chunk]);
+        while (buf.length >= 2) {
+            const opcode = buf[0] & 0x0f;
+            const masked = (buf[1] & 0x80) !== 0;
+            let len = buf[1] & 0x7f;
+            let off = 2;
+            if (len === 126) { if (buf.length < off + 2) return; len = buf.readUInt16BE(off); off += 2; }
+            else if (len === 127) { if (buf.length < off + 8) return; len = Number(buf.readBigUInt64BE(off)); off += 8; }
+            if (masked) { if (buf.length < off + 4) return; off += 4; }
+            if (buf.length < off + len) return;
+            const payload = buf.subarray(off, off + len);
+            buf = buf.subarray(off + len);
+            if (opcode === 8) { cleanup(); return; }
+            if (opcode === 9) { try { socket.write(wsFrame(payload, 10)); } catch (e) { /* ignore */ } }
+        }
+    });
+    socket.on('close', cleanup);
+    socket.on('error', cleanup);
 });
 
 server.listen(PORT, HOST, () => {

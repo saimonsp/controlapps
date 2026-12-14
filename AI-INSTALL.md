@@ -94,6 +94,7 @@ Variáveis úteis (raramente necessárias):
 | `CONTROLAPPS_PORT` | `5555` | Porta ocupada → use outra, ex.: `5556` no mesmo comando de início |
 | `CONTROLAPPS_HOST` | `127.0.0.1` | **Não mude** sem avisar o usuário (ver seção 0) |
 | `CONTROLAPPS_TOKEN` | *(vazio)* | Só defina se o usuário for usar pela rede; nesse caso passe o mesmo valor no botão Token da interface |
+| `CONTROLAPPS_TERMINAL` | *(vazio)* | **Não defina**, salvo pedido explícito do usuário: habilita o terminal web (exige token junto) |
 | `CONTROLAPPS_PROJECTS_DIR` | `~/projects` | Pasta de projetos da aba Apps |
 
 ## 6. (Opcional) Personalizar a aba Apps para os projetos do usuário
