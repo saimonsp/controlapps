@@ -1,0 +1,43 @@
+name: Bug report
+description: Algo quebrou ou se comportou errado
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: os
+    attributes:
+      label: Sistema operacional
+      options:
+        - Windows 10
+        - Windows 11
+        - Linux
+        - macOS
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versão do ControlApps / do Node
+      placeholder: "Ex.: 1.13.0 · node v20.11.0"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Passos para reproduzir
+      validations:
+        required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Esperado vs. atual
+      description: "O que você esperava que acontecesse e o que aconteceu (prints e mensagens de erro ajudam)."
+      validations:
+        required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Saída relevante (terminal / npm test)
+      render: text
+      validations:
+        required: false

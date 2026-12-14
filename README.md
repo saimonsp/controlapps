@@ -121,6 +121,14 @@ Windows — detecção do SO, conferência do Node ≥ 18, `npm test`, `npm star
 verificação em `http://127.0.0.1:5555`, personalização via `apps.local.json` e
 troubleshooting — para a IA executar sem erros e sem expor o serviço na rede.
 
+## Ajudar a testar no Windows 🪟
+
+Se você usa Windows e topa testar: siga o **[guia de teste para voluntários](TESTING-WINDOWS.md)**
+(~10 min, sem administrador — baixar, `npm test`, subir, passar pelas abas) e poste
+o resultado no **[issue de acompanhamento](https://github.com/saimonsp/controlapps/issues/new?template=windows-test.yml)**
+(uma cópia do modelo por máquina, com prints se algo falhar). O objetivo é validar
+a paridade Windows × Linux em máquinas reais antes de declarar o suporte completo.
+
 ## Telas do sistema
 
 Capturas de **exemplo com dados 100% fictícios** (máquina Windows de exemplo: hosts, IPs `192.0.2.x`, MACs `02:00:…`, apps e hardware inventados) — servem só para mostrar onde clicar em cada tela, sem nenhum dado de máquina real.
