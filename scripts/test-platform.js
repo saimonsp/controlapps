@@ -123,6 +123,11 @@ async function main() {
         for (const it of pins.insights) {
             if (it.tab) assert.ok(it.filter && typeof it.filter.kind === 'string', 'insight com tab deve trazer filter: ' + it.title);
         }
+        const csv = await get(port, '/api/export.csv');
+        assert.strictEqual(csv.status, 200, '/api/export.csv -> ' + csv.body.slice(0, 200));
+        for (const needle of ['hostname', 'cpu', 'memoria', 'porta', 'servico', 'insights']) {
+            assert.ok(csv.body.includes(needle), 'CSV deve conter a seção: ' + needle);
+        }
         const zmb = pins.insights.find(i => i.filter && i.filter.kind === 'zombie');
         if (zmb) assert.strictEqual(zmb.tab, 'services');
         // --- token opcional + rate limiting + log de ações (segunda instância) ---

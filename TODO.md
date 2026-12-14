@@ -33,6 +33,12 @@ Plano: **uma única base Node puro, zero dependência nova** (sem Electron/frame
 - [x] Smoke automatizado local: `npm test` (`scripts/test-platform.js`) valida parsers em qualquer SO e sobe o servidor (`/api/os`, `/api/system`, `/api/insights`) — pronto para CI `ubuntu-latest` + `windows-latest`
 - [ ] **Teste final em máquina Windows real** (pendente de hardware): abrir Dashboard/Serviços/Hardware/Apps/Otimizar, encerrar processo próprio, iniciar/parar um serviço sem admin e um app Node/Python — só então declarar paridade total (a CI `windows-latest` cobre sintaxe/parsers/boot HTTP, mas não sessão interativa/admin reais)
 
+## Concluído na 1.11.0
+
+- [x] **Histórico de CPU/RAM mais longo e persistido**: servidor mantém até 360 amostras (30 min) em memória + `.run/history.json`, devolve em `/api/system.history` e o Dashboard volta com o gráfico preenchido (tela até 120 amostras/~10 min)
+- [x] **Exportar relatório (CSV)**: botão na toolbar + `GET /api/export.csv` (respeita o token)
+- [x] **Tema claro/escuro**: alternância no cabeçalho salva em `localStorage`, sem flash (script inline no `<head>`)
+
 ## Concluído na 1.9.0
 
 - [x] **Insights com destino filtrado**: botão de cada insight abre a aba já filtrada/destacando o achado — zumbis em Serviços (lista `zombies` do `/api/list` com PID/pai/dono e “Encerrar pai”), falhas filtradas em Serviços, PID destacado no Otimizar (memória) e no Dashboard (CPU), categorias destacadas/esmaecidas no Otimizar, temperatura destacada no Hardware
@@ -95,10 +101,7 @@ Plano: **uma única base Node puro, zero dependência nova** (sem Electron/frame
 - [x] Log de ações realizadas — `.run/actions.log` (JSON por linha: timestamp, IP, ação, detalhe, sucesso) em todas as APIs de controle
 
 ## Prioridade média
-- [ ] Histórico de CPU/RAM mais longo e/ou persistido (hoje ~2 min, só em memória)
 - [ ] Reiniciar de verdade o processo de uma porta (hoje “Encerrar” só mata)
-- [ ] Tema claro/escuro (alternância)
-- [ ] Exportar relatório (CSV)
 
 ## Prioridade baixa / ideias
 - [ ] Alertas de uso de recursos (CPU/RAM sustentados)
