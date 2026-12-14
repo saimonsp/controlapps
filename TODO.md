@@ -33,6 +33,10 @@ Plano: **uma única base Node puro, zero dependência nova** (sem Electron/frame
 - [x] Smoke automatizado local: `npm test` (`scripts/test-platform.js`) valida parsers em qualquer SO e sobe o servidor (`/api/os`, `/api/system`, `/api/insights`) — pronto para CI `ubuntu-latest` + `windows-latest`
 - [ ] **Teste final em máquina Windows real** (pendente de hardware): abrir Dashboard/Serviços/Hardware/Apps/Otimizar, encerrar processo próprio, iniciar/parar um serviço sem admin e um app Node/Python — só então declarar paridade total (a CI `windows-latest` cobre sintaxe/parsers/boot HTTP, mas não sessão interativa/admin reais)
 
+## Concluído na 1.12.0
+
+- [x] **Reiniciar de verdade o processo de uma porta**: captura argv/cwd/env (`/proc`) ou CommandLine (CIM), encerra (direto ou sudo/taskkill) e relança igual conferindo a porta; comprovado em E2E com servidor temporário (PID novo, mesma porta servindo)
+
 ## Concluído na 1.11.0
 
 - [x] **Histórico de CPU/RAM mais longo e persistido**: servidor mantém até 360 amostras (30 min) em memória + `.run/history.json`, devolve em `/api/system.history` e o Dashboard volta com o gráfico preenchido (tela até 120 amostras/~10 min)
@@ -101,7 +105,6 @@ Plano: **uma única base Node puro, zero dependência nova** (sem Electron/frame
 - [x] Log de ações realizadas — `.run/actions.log` (JSON por linha: timestamp, IP, ação, detalhe, sucesso) em todas as APIs de controle
 
 ## Prioridade média
-- [ ] Reiniciar de verdade o processo de uma porta (hoje “Encerrar” só mata)
 
 ## Prioridade baixa / ideias
 - [ ] Alertas de uso de recursos (CPU/RAM sustentados)

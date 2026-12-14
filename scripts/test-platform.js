@@ -89,6 +89,8 @@ async function main() {
     assert.ok(platform.id === 'windows' || platform.id === 'linux', 'platform id');
     assert.ok(Array.isArray(platform.tmpRoots()) && platform.tmpRoots().length > 0, 'tmpRoots');
     assert.ok(typeof platform.getOsName() === 'string' && platform.getOsName().length > 0, 'getOsName');
+    const launch = await platform.getProcessLaunchInfo(process.pid);
+    assert.ok(launch && ((launch.argv && launch.argv.length > 0) || (launch.commandLine && launch.commandLine.length > 0)), 'getProcessLaunchInfo do próprio processo');
 
     // --- boot do servidor ---
     const port = 5556;

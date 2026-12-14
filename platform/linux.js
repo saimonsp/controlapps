@@ -8,7 +8,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { execP, humanToBytes, PORT_SIGNATURES, findProcessByPortToken, nameFromCmdline } = require('./common');
 
 const ROOT = path.join(__dirname, '..');
@@ -205,6 +205,37 @@ function listServices() {
     });
 }
 
+// Informações para relançar um processo igual (argv, cwd e env do /proc).
+async function getProcessLaunchInfo(pid) {
+    const cmdline = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0').filter(Boolean);
+    if (!cmdline.length) throw new Error('processo ' + pid + ' sem cmdline legível');
+    let cwd = '';
+    try { cwd = fs.readlinkSync('/proc/' + pid + '/cwd'); } catch (e) { /* sem permissão: usa o cwd do servidor */ }
+    const env = {};
+    try {
+        for (const kv of fs.readFileSync('/proc/' + pid + '/environ', 'utf8').split('\0')) {
+            const i = kv.indexOf('=');
+            if (i > 0) env[kv.slice(0, i)] = kv.slice(i + 1);
+        }
+    } catch (e) { /* sem permissão: herda o env do servidor */ }
+    return { argv: cmdline, cwd: cwd || process.cwd(), env };
+}
+
+function spawnProcess(info, logFile) {
+    let fd = null;
+    try { fd = fs.openSync(logFile, 'a'); } catch (e) { /* ignore */ }
+    const child = spawn(info.argv[0], info.argv.slice(1), {
+        cwd: info.cwd || process.cwd(),
+        detached: true,
+        windowsHide: true,
+        stdio: ['ignore', fd === null ? 'ignore' : fd, fd === null ? 'ignore' : fd],
+        env: { ...process.env, ...(info.env || {}) },
+    });
+    if (fd !== null) { try { fs.closeSync(fd); } catch (e) { /* ignore */ } }
+    child.unref();
+    return child;
+}
+
 function controlService(action, service, scope) {
     return new Promise(resolve => {
         if (!['start', 'stop', 'restart'].includes(action)) {
@@ -225,9 +256,18 @@ function controlService(action, service, scope) {
     });
 }
 
-// Mata um processo (endpoint /api/kill e /api/restart-port: semântica kill -9 com sudo).
+// Mata um processo (endpoint /api/kill e /api/restart-port: semântica kill -9).
+// Tenta direto primeiro (processo do próprio usuário dispensa sudo); sem
+// permissão, cai para `sudo kill -9` (pode exigir senha no terminal).
 function killPid(pid) {
     return new Promise(resolve => {
+        try {
+            process.kill(Number(pid), 'SIGKILL');
+            return resolve({ success: true, message: `Processo ${pid} finalizado` });
+        } catch (e) {
+            if (e.code === 'ESRCH') return resolve({ success: false, message: 'Erro ao matar processo: processo ' + pid + ' não encontrado' });
+            if (e.code !== 'EPERM') return resolve({ success: false, message: 'Erro ao matar processo: ' + e.message });
+        }
         execFile('sudo', ['kill', '-9', String(pid)], { timeout: 10000 }, (err) => {
             if (err) return resolve({ success: false, message: 'Erro ao matar processo: ' + err.message });
             resolve({ success: true, message: `Processo ${pid} finalizado` });
@@ -607,7 +647,7 @@ function knownCacheDirs() { return []; }
 module.exports = {
     id: 'linux', isWindows: false, cpuLoadKind: 'loadavg',
     getSystem, getHardware, getOsName, listServices, controlService, killPid,
-    readMemInfo, topMemory, getProcessRss, killProcess, topCpuProcess,
+    readMemInfo, topMemory, getProcessRss, killProcess, topCpuProcess, getProcessLaunchInfo, spawnProcess,
     failedUnits, failedLabel, failedDetail, maxTempC, uptimeDays, cpuLoad,
     diskUsage, inodeUsage, dirSizeFast, journalUsage, vacuumJournalUser,
     systemLogInfo, freeMemCache, killTree, listProcesses, listListeningPorts,
