@@ -1,5 +1,13 @@
 # Changelog - ControlApps
 
+## [1.10.0] - 2026-12-14
+
+### Adicionado
+- **Autenticação opcional por token + rate limiting + log de ações** (prioridade para uso em LAN): com `CONTROLAPPS_TOKEN` definido, todas as APIs `/api/*` exigem `Authorization: Bearer <token>` (HTTP 401 sem ele; comparação em tempo constante) e a interface ganhou o botão **Token** no cabeçalho para guardar o valor na sessão do navegador — sem a variável, o comportamento local continua o atual. As APIs de controle aceitam no máximo 30 ações/minuto por IP (HTTP 429) e toda ação (kill, controle de serviço/container/app, limpeza) é registrada em `.run/actions.log` (JSON por linha, com rotação simples de 1 MB)
+
+### Alterado
+- `package.json` na versão 1.10.0
+
 ## [1.9.0] - 2026-12-13
 
 ### Adicionado

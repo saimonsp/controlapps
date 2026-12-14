@@ -1,6 +1,6 @@
 {
   "name": "controlapps",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Gerenciador local de servi\u00e7os para Linux e Windows (Node.js puro, sem frameworks)",
   "main": "server.js",
   "private": true,

@@ -90,12 +90,12 @@ Plano: **uma única base Node puro, zero dependência nova** (sem Electron/frame
 - [x] package.json + service systemd --user opcional
 
 ## Prioridade alta (só se for expor na LAN)
-- [ ] Autenticação (usuário/senha ou token) antes de usar CONTROLAPPS_HOST=0.0.0.0
-- [ ] Rate limiting nas APIs de controle
+- [x] Autenticação por token opcional antes de usar `CONTROLAPPS_HOST=0.0.0.0` — `CONTROLAPPS_TOKEN` exige Bearer em todas as `/api/*` (401 sem ele), botão **Token** na interface guarda na sessão; sem a variável o uso local continua sem fricção. Viaja em texto claro no HTTP: só em rede confiável (ou atrás de proxy HTTPS)
+- [x] Rate limiting nas APIs de controle — 30 ações/minuto por IP (HTTP 429) em kill/restart-port/control/docker-control/apps-control/optimize/run
+- [x] Log de ações realizadas — `.run/actions.log` (JSON por linha: timestamp, IP, ação, detalhe, sucesso) em todas as APIs de controle
 
 ## Prioridade média
 - [ ] Histórico de CPU/RAM mais longo e/ou persistido (hoje ~2 min, só em memória)
-- [ ] Log de ações realizadas (iniciar/parar/encerrar)
 - [ ] Reiniciar de verdade o processo de uma porta (hoje “Encerrar” só mata)
 - [ ] Tema claro/escuro (alternância)
 - [ ] Exportar relatório (CSV)
