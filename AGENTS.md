@@ -17,8 +17,9 @@ npm start   # http://127.0.0.1:5555
 
 Regras importantes (detalhes no AI-INSTALL.md):
 
-- Mantenha o padrão `127.0.0.1` — o app não tem autenticação; só mude
-  `CONTROLAPPS_HOST` avisando o usuário.
+- Mantenha o padrão `127.0.0.1` — a autenticação (`CONTROLAPPS_TOKEN`) é
+  opcional e desligada por padrão; só mude `CONTROLAPPS_HOST` avisando o
+  usuário e recomendando `CONTROLAPPS_TOKEN`.
 - Config pessoal de projetos vai em `apps.local.json` (ignorado pelo git),
   nunca no `apps.json` versionado.
 - Código específico de SO fica em `platform/` (`linux.js`/`windows.js`/`common.js`);

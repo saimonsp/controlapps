@@ -99,6 +99,34 @@ async function main() {
     assert.strictEqual(al.length, 1, 'alerta sustentado combinado único');
     assert.strictEqual(al[0].kind, 'both');
     assert.deepStrictEqual(smart.sustainedAlerts(fakeSamples.slice(-3), nowF), [], 'janela curta não alerta');
+
+    // Hardening do smart.js: file/dup só apaga arquivos (recusa diretório), cachePath exige whitelist e bloqueia dotfiles sensíveis
+    {
+        const fs0 = require('fs');
+        const os0 = require('os');
+        const path0 = require('path');
+        const tmpDir = fs0.mkdtempSync(path0.join(os0.tmpdir(), 'controlapps-test-'));
+        const tmpFile = path0.join(tmpDir, 'sample.txt');
+        fs0.writeFileSync(tmpFile, 'ok');
+        try {
+            const dirRes = await smart.runCleanup([{ type: 'file', target: tmpDir }]);
+            assert.strictEqual(dirRes.results[0].ok, false, 'type:file não deve apagar diretório');
+            assert.ok(fs0.existsSync(tmpDir), 'diretório deve continuar existindo');
+
+            const cacheRes = await smart.runCleanup([{ type: 'cachePath', target: tmpDir }]);
+            assert.strictEqual(cacheRes.results[0].ok, false, 'cachePath deve recusar pasta fora de knownCacheDirs');
+
+            const fileRes = await smart.runCleanup([{ type: 'file', target: tmpFile }]);
+            assert.strictEqual(fileRes.results[0].ok, true, 'type:file deve apagar arquivo permitido');
+            assert.strictEqual(fileRes.results[0].freed, 2);
+            assert.strictEqual(fs0.existsSync(tmpFile), false);
+
+            assert.throws(() => smart.validateDeletable(path0.join(os0.homedir(), '.ssh', 'id_rsa')), /sensível/, 'deve recusar ~/.ssh');
+        } finally {
+            fs0.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    }
+
     const launch = await platform.getProcessLaunchInfo(process.pid);
     assert.ok(launch && ((launch.argv && launch.argv.length > 0) || (launch.commandLine && launch.commandLine.length > 0)), 'getProcessLaunchInfo do próprio processo');
 

@@ -26,7 +26,7 @@ internos; no Windows usa ferramentas nativas (`os`/`fs` do Node, `netstat`,
    git clone https://github.com/saimonsp/controlapps.git
    cd controlapps
    npm test
-   # saída esperada: platform smoke OK (linux/linux): parsers + /api/os + /api/system + /api/insights
+   # saída esperada: platform smoke OK (linux/linux): parsers + /api/os + /api/system + /api/insights + token/rate-limit/log
    ```
 
 3. Inicie o servidor e **mantenha esse terminal aberto** enquanto usa:
@@ -53,7 +53,7 @@ internos; no Windows usa ferramentas nativas (`os`/`fs` do Node, `netstat`,
    git clone https://github.com/saimonsp/controlapps.git
    cd controlapps
    npm test
-   # saída esperada: platform smoke OK (win32/windows): parsers + /api/os + /api/system + /api/insights
+   # saída esperada: platform smoke OK (win32/windows): parsers + /api/os + /api/system + /api/insights + token/rate-limit/log
    ```
 
 3. Inicie de um dos dois jeitos (**mantenha a janela aberta** enquanto usa):
@@ -165,18 +165,20 @@ Capturas de **exemplo com dados 100% fictícios** (máquina Windows de exemplo: 
 
 ```
 controlapps/
-├── server.js                    # Servidor Node.js (HTTP puro, porta 5555)
+├── server.js                    # Servidor Node.js (HTTP puro + WebSocket /ws, porta 5555)
 ├── apps.js                      # Detecção, status e controle dos apps do diretório de projetos
-├── smart.js                     # Análise/limpeza de memória e disco (aba Otimizar)
+├── smart.js                     # Análise/limpeza de memória e disco (aba Otimizar) e insights
+├── history.js                   # Histórico persistido de CPU/memória (.run/history.json) e alertas sustentados
 ├── platform/                    # Adapter por SO (único ponto com código específico)
 │   ├── index.js                 # Seleciona linux.js ou windows.js por process.platform
 │   ├── linux.js                 # /proc, bash/scripts, systemctl, journalctl, ss/df/ps
 │   ├── windows.js               # os/fs.statfs, netstat, tasklist, sc.exe, PowerShell/CIM (com cache)
 │   └── common.js                # Helpers e parsers puros (testáveis em qualquer SO)
 ├── apps.json                    # Config: diretório de projetos, labels/urls/portas e overrides
-├── package.json                 # scripts.start; sem dependências
+├── servers.json                 # Template para multi-servidor (config real vai em servers.local.json)
+├── package.json                 # scripts.start/test; sem dependências
 ├── controlapps.service          # Unidade systemd --user opcional
-├── .run/                        # Pidfiles e logs dos apps iniciados (gerado em execução)
+├── .run/                        # Pidfiles, logs, actions.log e history.json (gerado em execução)
 ├── public/
 │   ├── index.html               # Frontend completo (HTML/CSS/JS em um arquivo)
 │   └── vendor/fa/               # Font Awesome vendorizado (CSS + fonte sólida locais, sem CDN)
@@ -188,6 +190,9 @@ controlapps/
 │   ├── hardware_info.sh         # (Linux) BIOS, chipset, GPU, discos, RAM, bateria, termômetro
 │   ├── windows/start-controlapps.bat  # (Windows) Inicia o servidor com duplo clique
 │   └── test-platform.js         # Smoke multiplataforma (npm test)
+├── AGENTS.md                    # Regras do repositório para assistentes de IA
+├── AI-INSTALL.md                # Guia determinístico de instalação para IAs
+├── TESTING-WINDOWS.md           # Guia de teste voluntário no Windows
 ├── CHANGELOG.md
 └── README.md
 ```
@@ -266,14 +271,14 @@ controlapps/
 - Backend: Node.js puro (`http`, `fs`, `child_process.execFile`) — sem dependências npm. Frontend: HTML único, CSS/JS vanilla, Font Awesome vendorizado em `public/vendor/` (nenhum recurso externo; funciona offline).
 - O servidor estático serve apenas arquivos dentro de `public/` (paths fora disso retornam 403).
 - Autenticação opcional por token (`CONTROLAPPS_TOKEN`, ver envs acima) + rate limiting (30 ações de controle/minuto por IP, HTTP 429) nas APIs de controle; toda ação de controle é registrada em `.run/actions.log`. Sem token, pensado para uso na própria máquina. As ações usam `sudo` (Linux) ou as permissões do usuário atual (Windows; serviços do sistema podem exigir administrador — o erro é exibido, sem elevação automática), então mantenha o padrão `127.0.0.1`. Se usar `CONTROLAPPS_HOST=0.0.0.0`, qualquer dispositivo da LAN poderá parar serviços — considere autenticação antes disso.
-- O histórico de CPU/memória é mantido só em memória da página; recarregar a página zera a curva.
+- O histórico de CPU/memória é mantido pelo servidor (até 30 min em memória e persistido em `.run/history.json`), então o gráfico já volta preenchido ao recarregar a página.
 - Aba Apps: configuração em `apps.json` — `dir` (diretório de projetos), `exclude` e `apps` (override por id com `label`, `url`, `porta`, `start`, `stop`, `enabled:false`). Para a sua configuração pessoal (labels/unidades dos seus projetos), **copie `apps.json` para `apps.local.json` e edite esse arquivo**: ele é ignorado pelo git e tem precedência sobre o versionado (mescla por app). Iniciar/parar roda com as permissões do usuário do ControlApps; saída fica em `.run/logs/` e pid em `.run/`.
 
 ## Limitações conhecidas
 
 - “Reiniciar” um processo de porta religa pelo comando capturado do próprio processo; se ele não for legível (outro usuário sem permissão) ou falhar, religue manualmente pelo terminal/serviço.
 - A aba Docker depende do CLI/daemon Docker e da permissão do usuário.
-- Monitora apenas o host local (sem multi-servidor).
+- Monitoramento multi-servidor (`servers.local.json` + `/api/servers/:id/system`) cobre o Dashboard (sistema/métricas); ações de controle continuam locais em cada instância.
 - Windows, sem equivalência segura nesta UI: temperatura via sensores (exige driver/admin), inodes (NTFS não expõe), vacuum do journal (Event Log não é limpo pela UI) e `drop_caches` — esses itens aparecem como `N/A`/informativos, nunca com dado fingido. A paridade foi validada por parsers/smoke automatizados; o teste final em máquina Windows real ainda está pendente (ver TODO).
 
 ## Licença
