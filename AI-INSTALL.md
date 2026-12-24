@@ -57,8 +57,8 @@ https://github.com/saimonsp/controlapps e extraia na pasta de projetos do usuár
 npm test
 ```
 
-- Esperado (Linux): `platform smoke OK (linux/linux): parsers + /api/os + /api/system + /api/insights`
-- Esperado (Windows): `platform smoke OK (win32/windows): parsers + /api/os + /api/system + /api/insights`
+- Esperado (Linux): `platform smoke OK (linux/linux): parsers + /api/os + /api/system + /api/insights + token/rate-limit/log`
+- Esperado (Windows): `platform smoke OK (win32/windows): parsers + /api/os + /api/system + /api/insights + token/rate-limit/log`
 - Se falhar, **pare e reporte o erro ao usuário** com a saída completa. Não tente
   “corrigir” o código sem autorização.
 

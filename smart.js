@@ -11,8 +11,11 @@ const { isUnder, samePath } = require('./platform/common');
 
 const HOME = os.homedir();
 const IGNORE_DIRS = new Set(['node_modules', '.git', '.cache', '.venv', 'venv', '__pycache__', 'target', 'build', 'dist', '.gradle', '.idea', '.vscode']);
+const SENSITIVE_HOME_DIRS = ['.ssh', '.gnupg', '.aws', '.kube', '.pki'];
 const MAX_WALK = 300000;
 const SEVEN_DAYS_MS = 7 * 864e5;
+const YIELD_EVERY = 250;
+const yieldEventLoop = () => new Promise(r => setImmediate(r));
 
 function isDir(p) { try { return fs.statSync(p).isDirectory(); } catch (e) { return false; } }
 function isFile(p) { try { return fs.statSync(p).isFile(); } catch (e) { return false; } }
@@ -34,8 +37,9 @@ function execP(cmd, args, timeoutMs) {
     });
 }
 
-// varre arquivos sob as raízes (sem seguir symlinks), com limite de entradas/tempo
-function walk(roots, opts) {
+// Varredura assíncrona sob as raízes (sem seguir symlinks), cedendo o event loop
+// periodicamente para o servidor HTTP/WS continuar responsivo durante o scan.
+async function walkAsync(roots, opts) {
     const files = [];
     let visited = 0;
     let truncated = false;
@@ -44,14 +48,14 @@ function walk(roots, opts) {
     while (stack.length) {
         if (visited > MAX_WALK || Date.now() > deadline) { truncated = true; break; }
         const p = stack.pop();
-        visited++;
+        if (++visited % YIELD_EVERY === 0) await yieldEventLoop();
         let st;
-        try { st = fs.lstatSync(p); } catch (e) { continue; }
+        try { st = await fs.promises.lstat(p); } catch (e) { continue; }
         if (st.isSymbolicLink()) continue;
         if (st.isDirectory()) {
             if (opts && opts.ignore && opts.ignore.has(path.basename(p)) && !roots.includes(p)) continue;
             let names = [];
-            try { names = fs.readdirSync(p); } catch (e) { continue; }
+            try { names = await fs.promises.readdir(p); } catch (e) { continue; }
             for (const n of names) stack.push(path.join(p, n));
         } else if (st.isFile()) {
             if (!opts || !opts.minSize || st.size >= opts.minSize) {
@@ -60,6 +64,29 @@ function walk(roots, opts) {
         }
     }
     return { files, truncated };
+}
+
+async function dirSizeAsync(root) {
+    if (!isDir(root) && !isFile(root)) return 0;
+    let total = 0;
+    let visited = 0;
+    const stack = [root];
+    while (stack.length) {
+        if (++visited > MAX_WALK) break;
+        if (visited % YIELD_EVERY === 0) await yieldEventLoop();
+        const p = stack.pop();
+        let st;
+        try { st = await fs.promises.lstat(p); } catch (e) { continue; }
+        if (st.isSymbolicLink()) continue;
+        if (st.isDirectory()) {
+            let names = [];
+            try { names = await fs.promises.readdir(p); } catch (e) { continue; }
+            for (const n of names) stack.push(path.join(p, n));
+        } else if (st.isFile()) {
+            total += st.size;
+        }
+    }
+    return total;
 }
 
 function dirSize(root) {
@@ -90,26 +117,26 @@ function dirSize(root) {
 
 // ------------------------------------------------------------------ disco
 
-function subdirSizes(dir, minBytes, limit) {
+async function subdirSizes(dir, minBytes, limit) {
     const out = [];
     let names = [];
-    try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return out; }
+    try { names = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { return out; }
     for (const e of names) {
         if (!e.isDirectory() || e.isSymbolicLink()) continue;
-        const bytes = dirSize(path.join(dir, e.name));
+        const bytes = await dirSizeAsync(path.join(dir, e.name));
         if (bytes >= (minBytes || 0)) out.push({ name: e.name, bytes });
     }
     out.sort((a, b) => b.bytes - a.bytes);
     return out.slice(0, limit || 50);
 }
 
-function oldTmpFiles() {
+async function oldTmpFiles() {
     const cutoff = Date.now() - SEVEN_DAYS_MS;
     let bytes = 0;
     let count = 0;
     for (const root of platform.tmpRoots()) {
         if (!isDir(root)) continue;
-        const { files } = walk([root], { timeoutMs: 20000 });
+        const { files } = await walkAsync([root], { timeoutMs: 20000 });
         for (const f of files) {
             if (f.mtime < cutoff) { bytes += f.size; count++; }
         }
@@ -143,10 +170,10 @@ async function dockerDf() {
     return out;
 }
 
-function bigFiles() {
+async function bigFiles() {
     const roots = [];
     let entries = [];
-    try { entries = fs.readdirSync(HOME, { withFileTypes: true }); } catch (e) { return []; }
+    try { entries = await fs.promises.readdir(HOME, { withFileTypes: true }); } catch (e) { return []; }
     for (const e of entries) {
         if (e.name.startsWith('.')) continue;
         if (platform.isWindows && e.name.toLowerCase() === 'appdata') continue;
@@ -154,7 +181,7 @@ function bigFiles() {
         if (e.isDirectory()) roots.push(p);
         else if (e.isFile()) roots.push(p);
     }
-    const { files } = walk(roots, { minSize: 100 * 1024 * 1024, ignore: IGNORE_DIRS, timeoutMs: 45000 });
+    const { files } = await walkAsync(roots, { minSize: 100 * 1024 * 1024, ignore: IGNORE_DIRS, timeoutMs: 45000 });
     files.sort((a, b) => b.size - a.size);
     return files.slice(0, 15).map(f => ({ path: f.path, size: f.size }));
 }
@@ -173,7 +200,7 @@ async function findDuplicates() {
     const roots = ['Downloads', 'Documents', 'Pictures', 'Music', 'Videos', 'projects']
         .map(d => path.join(HOME, d)).filter(isDir);
     if (!roots.length) return { groups: [], truncated: false };
-    const { files, truncated } = walk(roots, { minSize: 1024 * 1024, ignore: IGNORE_DIRS, timeoutMs: 45000 });
+    const { files, truncated } = await walkAsync(roots, { minSize: 1024 * 1024, ignore: IGNORE_DIRS, timeoutMs: 45000 });
     const bySize = new Map();
     for (const f of files) {
         if (!bySize.has(f.size)) bySize.set(f.size, []);
@@ -209,13 +236,14 @@ async function scanAll() {
     // conhecidos em %LOCALAPPDATA% (navegadores/Discord/Spotify/pip), por caminho absoluto.
     let cacheItems = [];
     if (platform.isWindows) {
-        cacheItems = platform.knownCacheDirs()
-            .map(d => ({ action: 'cachePath', target: d.path, label: d.label, bytes: dirSize(d.path) }))
+        const dirs = platform.knownCacheDirs();
+        const sized = await Promise.all(dirs.map(async d => ({ action: 'cachePath', target: d.path, label: d.label, bytes: await dirSizeAsync(d.path) })));
+        cacheItems = sized
             .filter(i => i.bytes >= 10 * 1024 * 1024)
             .sort((a, b) => b.bytes - a.bytes)
             .slice(0, 12);
     } else {
-        cacheItems = subdirSizes(platform.userCacheRoot(), 10 * 1024 * 1024, 12)
+        cacheItems = (await subdirSizes(platform.userCacheRoot(), 10 * 1024 * 1024, 12))
             .map(s => ({ action: 'cacheDir', target: s.name, label: s.name, bytes: s.bytes }));
     }
     if (cacheItems.length) {
@@ -232,15 +260,15 @@ async function scanAll() {
     // cache npm
     const npmDir = platform.npmCacheDir();
     if (isDir(npmDir)) {
-        const bytes = dirSize(npmDir);
+        const bytes = await dirSizeAsync(npmDir);
         if (bytes > 0) categories.push({ id: 'npm-cache', label: 'Cache do npm', detail: String(npmDir), bytes, actionable: true, action: 'npm' });
     }
 
     // temporários antigos
-    const tmp = oldTmpFiles();
+    const tmp = await oldTmpFiles();
     categories.push({
         id: 'tmp-old', label: 'Arquivos temporários antigos (+7 dias)', detail: platform.tmpRoots().join(' · '),
-        bytes: tmp.bytes, count: tmp.count, actionable: tmp.bytes > 0,
+        bytes: tmp.bytes, count: tmp.count, actionable: tmp.bytes > 0, action: 'tmp',
     });
 
     // docker
@@ -278,8 +306,7 @@ async function scanAll() {
         });
     }
 
-    const big = bigFiles();
-    const dups = await findDuplicates();
+    const [big, dups] = await Promise.all([bigFiles(), findDuplicates()]);
 
     return {
         generatedAt: new Date().toISOString(),
@@ -307,7 +334,21 @@ function validateDeletable(p) {
     if (!ALLOWED_ROOTS.some(r => isUnder(candidate, r))) {
         throw new Error('fora das áreas permitidas (' + ALLOWED_ROOTS.join(', ') + ')');
     }
+    for (const sensitive of SENSITIVE_HOME_DIRS) {
+        if (isUnder(candidate, path.join(HOME, sensitive))) {
+            throw new Error('caminho sensível recusado (' + sensitive + ')');
+        }
+    }
     return candidate;
+}
+
+function rmFile(candidate) {
+    let st = null;
+    try { st = fs.lstatSync(candidate); } catch (e) { return 0; }
+    if (!st.isFile()) throw new Error('apenas arquivos podem ser removidos por esta ação');
+    const freed = st.size;
+    fs.unlinkSync(candidate);
+    return freed;
 }
 
 function rmPath(candidate) {
@@ -318,13 +359,13 @@ function rmPath(candidate) {
     return freed;
 }
 
-function cleanTmpOld() {
+async function cleanTmpOld() {
     const cutoff = Date.now() - SEVEN_DAYS_MS;
     let freed = 0;
     let count = 0;
     for (const root of platform.tmpRoots()) {
         if (!isDir(root)) continue;
-        const { files } = walk([root], { timeoutMs: 20000 });
+        const { files } = await walkAsync([root], { timeoutMs: 20000 });
         for (const f of files) {
             if (f.mtime >= cutoff) continue;
             try {
@@ -359,7 +400,7 @@ async function runCleanup(actions) {
         const entry = { type: a.type, target: a.target || null, ok: false, freed: 0, message: '' };
         try {
             if (a.type === 'tmp') {
-                const r = cleanTmpOld();
+                const r = await cleanTmpOld();
                 entry.ok = true; entry.freed = r.freed;
                 entry.message = r.count + ' arquivo(s) temporário(s) removido(s)';
             } else if (a.type === 'cacheDir') {
@@ -367,13 +408,16 @@ async function runCleanup(actions) {
                 entry.freed = rmPath(validateDeletable(path.join(platform.userCacheRoot(), a.target)));
                 entry.ok = true; entry.message = 'cache de ' + a.target + ' limpo';
             } else if (a.type === 'cachePath') {
-                entry.freed = rmPath(validateDeletable(a.target));
+                const allowedCaches = platform.knownCacheDirs().map(d => path.resolve(d.path));
+                const resolvedTarget = path.resolve(String(a.target || ''));
+                if (!allowedCaches.some(c => samePath(resolvedTarget, c))) throw new Error('cache não reconhecido');
+                entry.freed = rmPath(validateDeletable(resolvedTarget));
                 entry.ok = true; entry.message = 'cache limpo';
             } else if (a.type === 'npm') {
                 entry.freed = rmPath(validateDeletable(platform.npmCacheDir()));
                 entry.ok = true; entry.message = 'cache do npm limpo';
             } else if (a.type === 'file' || a.type === 'dup') {
-                entry.freed = rmPath(validateDeletable(a.target));
+                entry.freed = rmFile(validateDeletable(a.target));
                 entry.ok = true; entry.message = 'arquivo removido';
             } else if (a.type === 'dockerImages') {
                 const r = await runDockerPrune(['image', 'prune', '-f'], 'images');
@@ -432,7 +476,7 @@ function fmtB(n) {
 // Sinais de disco/CPU/térmica/unidades: delegados ao adapter de plataforma.
 function diskUsage(p) { return platform.diskUsage(p); }
 function inodeUsage(p) { return platform.inodeUsage(p); }
-function dirSizeFast(root) { return platform.dirSizeFast(root, dirSize); }
+function dirSizeFast(root) { return platform.dirSizeFast(root, dirSizeAsync); }
 function topCpuProcess() { return platform.topCpuProcess(); }
 function failedUnits() { return platform.failedUnits(); }
 function maxTempC() { return platform.maxTempC(); }
@@ -602,7 +646,7 @@ async function insights(force) {
         push('info', 'Cache do npm: ' + fmtB(npmBytes) + ' liberáveis', 'Só o cache do npm (' + platform.npmCacheDir() + '); o npm baixa de novo o que for necessário. Nenhum projeto é alterado.', 'optimize', 'Limpar cache do npm', { safety: 'seguro', impact: 'baixo', gainBytes: npmBytes, filter: { kind: 'optimizeCategory', ids: ['npm-cache'] } });
     }
 
-    const tmp = (() => { try { return oldTmpFiles(); } catch (e) { return { bytes: 0, count: 0 }; } })();
+    const tmp = await oldTmpFiles().catch(() => ({ bytes: 0, count: 0 }));
     if (tmp.bytes >= 100e6) {
         push('info', 'Temporários antigos: ' + fmtB(tmp.bytes) + ' liberáveis', platform.tmpLabel(tmp.count), 'optimize', 'Limpar temporários', { safety: 'seguro', impact: 'baixo', gainBytes: tmp.bytes, filter: { kind: 'optimizeCategory', ids: ['tmp-old'] } });
     }
@@ -653,4 +697,4 @@ async function insights(force) {
     return data;
 }
 
-module.exports = { scanAll, runCleanup, insights, sustainedAlerts: histMod.sustainedAlerts };
+module.exports = { scanAll, runCleanup, insights, validateDeletable, sustainedAlerts: histMod.sustainedAlerts };

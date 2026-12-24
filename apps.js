@@ -330,7 +330,7 @@ function portListening(app, ports) {
 const dockerCache = new Map();
 function dockerRunning(app) {
     const cached = dockerCache.get(app.path);
-    if (cached && Date.now() - cached.t < DOCKER_CACHE_MS) return cached.v;
+    if (cached && Date.now() - cached.t < DOCKER_CACHE_MS) return Promise.resolve(cached.v);
     return new Promise(resolve => {
         execFile('docker', ['compose', 'ps', '-q'], { cwd: app.path, timeout: 8000 }, (err, stdout) => {
             const v = !err && !!String(stdout || '').trim();
@@ -601,11 +601,10 @@ async function appsPayload() {
     const { dir, apps, error } = listApps();
     if (error) return { dir, apps: [], error };
     const ctx = await makeCtx(apps);
-    const out = [];
-    for (const app of apps) {
+    const out = await Promise.all(apps.map(async app => {
         let st;
         try { st = await statusOf(app, ctx); } catch (e) { st = { running: false, via: '', pid: null }; }
-        out.push({
+        return {
             id: app.id,
             name: app.name,
             label: app.label,
@@ -622,8 +621,8 @@ async function appsPayload() {
             units: app.units || [],
             depsMissing: depsMissing(app),
             scope: appScope(app),
-        });
-    }
+        };
+    }));
     return { dir, apps: out };
 }
 
