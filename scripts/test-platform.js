@@ -14,28 +14,43 @@ const common = require('../platform/common');
 const smart = require('../smart');
 const platform = require('../platform');
 
+function getFreePort() {
+    return new Promise((resolve, reject) => {
+        const srv = net.createServer();
+        srv.unref();
+        srv.on('error', reject);
+        srv.listen(0, '127.0.0.1', () => {
+            const addr = srv.address();
+            srv.close(() => resolve(addr.port));
+        });
+    });
+}
+
 function get(port, path, headers) {
     return new Promise((resolve, reject) => {
         http.get({ host: '127.0.0.1', port, path, timeout: 20000, headers: headers || {} }, res => {
             let body = '';
             res.on('data', c => body += c);
-            res.on('end', () => resolve({ status: res.statusCode, body }));
+            res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
         }).on('error', reject);
     });
 }
 
-function postJson(port, path, obj, headers) {
+function postRaw(port, path, body, headers) {
     return new Promise((resolve, reject) => {
-        const body = JSON.stringify(obj);
         const req = http.request({ host: '127.0.0.1', port, path, method: 'POST', timeout: 20000,
             headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), ...(headers || {}) } }, res => {
             let data = '';
             res.on('data', c => data += c);
-            res.on('end', () => resolve({ status: res.statusCode, body: data }));
+            res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: data }));
         });
         req.on('error', reject);
         req.end(body);
     });
+}
+
+function postJson(port, path, obj, headers) {
+    return postRaw(port, path, JSON.stringify(obj), headers);
 }
 
 async function main() {
@@ -103,7 +118,7 @@ async function main() {
     assert.ok(launch && ((launch.argv && launch.argv.length > 0) || (launch.commandLine && launch.commandLine.length > 0)), 'getProcessLaunchInfo do próprio processo');
 
     // --- boot do servidor ---
-    const port = 5556;
+    const port = await getFreePort();
     let serverLog = '';
     const child = spawn(process.execPath, ['server.js'], {
         cwd: require('path').join(__dirname, '..'),
@@ -145,8 +160,18 @@ async function main() {
         assert.strictEqual(termOff.status, 403, 'terminal desligado -> 403: ' + termOff.body.slice(0, 120));
         const zmb = pins.insights.find(i => i.filter && i.filter.kind === 'zombie');
         if (zmb) assert.strictEqual(zmb.tab, 'services');
+        // Segurança HTTP: headers defensivos, bloqueio de Origin externo, query string em rota, flag injection e limite de body
+        const osWithQuery = await get(port, '/api/os?check=1');
+        assert.strictEqual(osWithQuery.status, 200, '/api/os?check=1 deve responder 200');
+        assert.strictEqual(osWithQuery.headers['x-content-type-options'], 'nosniff');
+        assert.strictEqual(osWithQuery.headers['x-frame-options'], 'DENY');
+        assert.strictEqual(osWithQuery.headers['access-control-allow-origin'], undefined, 'não deve expor Access-Control-Allow-Origin: *');
+        assert.strictEqual((await get(port, '/api/os', { Origin: 'https://evil.example' })).status, 403, 'Origin externo deve ser bloqueado (403)');
+        assert.strictEqual((await postJson(port, '/api/control', { action: 'stop', service: '--help' })).status, 400, 'service começando com "-" deve retornar 400');
+        assert.strictEqual((await postRaw(port, '/api/control', 'a'.repeat(70000))).status, 413, 'payload acima do limite deve retornar 413');
+        assert.strictEqual((await postRaw(port, '/api/control', '{"action":"stop","service":"x"}', { Origin: 'http://127.0.0.1:' + port, 'Content-Type': 'text/plain' })).status, 415, 'POST de navegador sem application/json deve retornar 415');
         // --- token opcional + rate limiting + log de ações (segunda instância) ---
-        const tport = 5557;
+        const tport = await getFreePort();
         const tchild = spawn(process.execPath, ['server.js'], {
             cwd: require('path').join(__dirname, '..'),
             env: { ...process.env, CONTROLAPPS_PORT: String(tport), CONTROLAPPS_HOST: '127.0.0.1', CONTROLAPPS_TOKEN: 'token-de-teste' },
@@ -182,29 +207,58 @@ async function main() {
             } finally {
                 if (hadServ) fs0.writeFileSync(servPath, prevServ); else { try { fs0.unlinkSync(servPath); } catch (e) { /* ignore */ } }
             }
-            // WebSocket: handshake 101 + primeiro frame de tick
-            const wsData = await new Promise((resolve, reject) => {
+            // WebSocket: rejeita sem token (401), rejeita Origin externo (403) e aceita com token (101 + tick + pong desmascarado)
+            const wsNoToken = await new Promise((resolve, reject) => {
                 const sock = net.connect(tport, '127.0.0.1', () => {
                     const key = crypto.randomBytes(16).toString('base64');
                     sock.write('GET /ws HTTP/1.1\r\nHost: 127.0.0.1:' + tport + '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ' + key + '\r\nSec-WebSocket-Version: 13\r\n\r\n');
-                    // token via header não vale p/ WS de navegador; usa query na URL abaixo
                 });
                 let buf = '';
-                const to = setTimeout(() => { sock.destroy(); reject(new Error('timeout WS')); }, 8000);
-                sock.on('data', c => { buf += c.toString('utf8'); if (buf.includes('101') && buf.includes('tick')) { clearTimeout(to); sock.destroy(); resolve(buf); } });
+                const to = setTimeout(() => { sock.destroy(); reject(new Error('timeout WS 401')); }, 5000);
+                sock.on('data', c => { buf += c.toString('utf8'); if (buf.includes('\r\n\r\n')) { clearTimeout(to); sock.destroy(); resolve(buf); } });
                 sock.on('error', e => { clearTimeout(to); reject(e); });
-                // reconecta com token na query (o primeiro connect acima é substituído)
-                sock.destroy();
-                clearTimeout(to);
-                const sock2 = net.connect(tport, '127.0.0.1', () => {
-                    const key = crypto.randomBytes(16).toString('base64');
-                    sock2.write('GET /ws?token=token-de-teste HTTP/1.1\r\nHost: 127.0.0.1:' + tport + '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ' + key + '\r\nSec-WebSocket-Version: 13\r\n\r\n');
-                });
-                const to2 = setTimeout(() => { sock2.destroy(); reject(new Error('timeout WS (com token)')); }, 8000);
-                sock2.on('data', c => { buf += c.toString('utf8'); if (buf.includes('101') && buf.includes('tick')) { clearTimeout(to2); sock2.destroy(); resolve(buf); } });
-                sock2.on('error', e => { clearTimeout(to2); reject(e); });
             });
-            assert.ok(wsData.includes('101 Switching Protocols'), 'WS handshake 101');
+            assert.ok(wsNoToken.startsWith('HTTP/1.1 401'), 'WS sem token deve responder 401');
+
+            const wsBadOrigin = await new Promise((resolve, reject) => {
+                const sock = net.connect(tport, '127.0.0.1', () => {
+                    const key = crypto.randomBytes(16).toString('base64');
+                    sock.write('GET /ws?token=token-de-teste HTTP/1.1\r\nHost: 127.0.0.1:' + tport + '\r\nOrigin: https://evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ' + key + '\r\nSec-WebSocket-Version: 13\r\n\r\n');
+                });
+                let buf = '';
+                const to = setTimeout(() => { sock.destroy(); reject(new Error('timeout WS 403')); }, 5000);
+                sock.on('data', c => { buf += c.toString('utf8'); if (buf.includes('\r\n\r\n')) { clearTimeout(to); sock.destroy(); resolve(buf); } });
+                sock.on('error', e => { clearTimeout(to); reject(e); });
+            });
+            assert.ok(wsBadOrigin.startsWith('HTTP/1.1 403'), 'WS com Origin externo deve responder 403');
+
+            const wsPong = await new Promise((resolve, reject) => {
+                const sock = net.connect(tport, '127.0.0.1', () => {
+                    const key = crypto.randomBytes(16).toString('base64');
+                    sock.write('GET /ws?token=token-de-teste HTTP/1.1\r\nHost: 127.0.0.1:' + tport + '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ' + key + '\r\nSec-WebSocket-Version: 13\r\n\r\n');
+                });
+                let raw = Buffer.alloc(0);
+                let pingSent = false;
+                const to = setTimeout(() => { sock.destroy(); reject(new Error('timeout WS (com token)')); }, 8000);
+                sock.on('data', c => {
+                    raw = Buffer.concat([raw, c]);
+                    const s = raw.toString('utf8');
+                    if (!pingSent && s.includes('101 Switching Protocols') && s.includes('tick')) {
+                        pingSent = true;
+                        // Envia frame ping mascarado ("hi") segundo RFC 6455
+                        const mask = Buffer.from([0x12, 0x34, 0x56, 0x78]);
+                        const msg = Buffer.from('hi');
+                        const masked = Buffer.from([msg[0] ^ mask[0], msg[1] ^ mask[1]]);
+                        sock.write(Buffer.concat([Buffer.from([0x89, 0x82]), mask, masked]));
+                    } else if (pingSent && raw.includes(Buffer.from([0x8a, 0x02, 0x68, 0x69]))) {
+                        clearTimeout(to);
+                        sock.destroy();
+                        resolve(s);
+                    }
+                });
+                sock.on('error', e => { clearTimeout(to); reject(e); });
+            });
+            assert.ok(wsPong.includes('101 Switching Protocols'), 'WS handshake 101 + pong desmascarado');
             const fs = require('fs');
             const log = fs.existsSync(require('path').join(__dirname, '..', '.run', 'actions.log'))
                 ? fs.readFileSync(require('path').join(__dirname, '..', '.run', 'actions.log'), 'utf8') : '';

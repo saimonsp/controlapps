@@ -680,6 +680,8 @@
 
         let currentServerId = '';
         let wsClient = null;
+        let wsConnected = false;
+        let wsReconnectTimer = null;
         async function loadServerList() {
             try {
                 const r = await fetch('/api/servers');
@@ -698,18 +700,30 @@
         function connectWs() {
             if (typeof WebSocket === 'undefined') return;
             try {
-                if (wsClient) { try { wsClient.close(); } catch (e) { /* ignore */ } }
+                if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
+                if (wsClient) {
+                    const prev = wsClient;
+                    wsClient = null;
+                    wsConnected = false;
+                    try { prev.close(); } catch (e) { /* ignore */ }
+                }
                 const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
                 const tk = sessionStorage.getItem('ca_token') || '';
                 const ws = new WebSocket(proto + '//' + location.host + '/ws' + (tk ? '?token=' + encodeURIComponent(tk) : ''));
                 wsClient = ws;
+                ws.onopen = () => { if (wsClient === ws) wsConnected = true; };
                 ws.onmessage = ev => {
                     try {
                         const m = JSON.parse(ev.data);
                         if (m.type === 'tick' && autoRefresh && !document.hidden) loadSystem(true);
                     } catch (e) { /* ignore */ }
                 };
-                ws.onclose = () => { if (wsClient === ws) setTimeout(connectWs, 3000); };
+                ws.onclose = () => {
+                    if (wsClient === ws) {
+                        wsConnected = false;
+                        wsReconnectTimer = setTimeout(connectWs, 3000);
+                    }
+                };
                 ws.onerror = () => { try { ws.close(); } catch (e) { /* ignore */ } };
             } catch (e) { /* servidor sem WS: polling continua */ }
         }
@@ -738,12 +752,20 @@
             if (t === null) return;
             if (t) sessionStorage.setItem('ca_token', t.trim()); else sessionStorage.removeItem('ca_token');
             toast(t ? 'Token salvo para esta sessão.' : 'Token removido.', true);
+            connectWs();
+            loadServerList();
             refreshAll();
             loadInsights();
         }
 
         function esc(v) {
             return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+        function safeHttpUrl(u) {
+            try {
+                const parsed = new URL(String(u || ''));
+                return (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.href : '';
+            } catch (e) { return ''; }
         }
         function fmtMB(mb) {
             mb = Number(mb) || 0;
@@ -889,7 +911,13 @@
                 svcZombieOnly = f.kind === 'zombie';
                 svcFailedOnly = f.kind === 'failedUnits';
                 const tabs = document.querySelectorAll('#svcTabs .tab');
-                const activateTab = n => { svcTab = n; tabs.forEach((b, i) => { b.classList.toggle('active', i === n); b.setAttribute('aria-selected', i === n ? 'true' : 'false'); }); };
+                const SVC_TAB_KEYS = ['all', 'port', 'systemd'];
+                const activateTab = n => { svcTab = SVC_TAB_KEYS[n] || 'all'; tabs.forEach((b, i) => { b.classList.toggle('active', i === n); b.setAttribute('aria-selected', i === n ? 'true' : 'false'); }); };
+                if (f.kind === 'failedUnits' || f.kind === 'search') {
+                    showAllSvc = true;
+                    const cb = document.getElementById('showAllSvc');
+                    if (cb) cb.checked = true;
+                }
                 if (f.kind === 'failedUnits') activateTab(2);
                 else if (f.kind === 'search') {
                     activateTab(0);
@@ -1125,9 +1153,9 @@
                                 <div><div class="svc-name">${esc(s.name)}${scopeBadge(s.scope)}</div><div class="svc-detail">${esc(s.desc)}${s.owner ? ' · ' + esc(s.owner) : ''}</div></div>
                             </div><span class="badge ${bc}"><i class="fas ${s.status==='active'?'fa-check':'fa-times'}"></i> ${s.status}</span></div>
                             <div class="btns">
-                                <button class="btn b-start" onclick="ctrl('${s.name}','start',this,'${esc(s.scope || 'system')}')" ${s.status==='active'?'disabled':''}><i class="fas fa-play"></i> Iniciar</button>
-                                <button class="btn b-stop" onclick="ctrl('${s.name}','stop',this,'${esc(s.scope || 'system')}')" ${s.status!=='active'?'disabled':''}><i class="fas fa-stop"></i> Parar</button>
-                                <button class="btn b-restart" onclick="ctrl('${s.name}','restart',this,'${esc(s.scope || 'system')}')"><i class="fas fa-redo"></i> Reiniciar</button>
+                                <button class="btn b-start" data-service="${esc(s.name)}" data-action="start" data-scope="${esc(s.scope || 'system')}" onclick="ctrlBtn(this)" ${s.status==='active'?'disabled':''}><i class="fas fa-play"></i> Iniciar</button>
+                                <button class="btn b-stop" data-service="${esc(s.name)}" data-action="stop" data-scope="${esc(s.scope || 'system')}" onclick="ctrlBtn(this)" ${s.status!=='active'?'disabled':''}><i class="fas fa-stop"></i> Parar</button>
+                                <button class="btn b-restart" data-service="${esc(s.name)}" data-action="restart" data-scope="${esc(s.scope || 'system')}" onclick="ctrlBtn(this)"><i class="fas fa-redo"></i> Reiniciar</button>
                             </div>
                         </div>`
                     });
@@ -1233,6 +1261,9 @@
             setTimeout(() => loadServices(true), 1200);
         }
 
+        function ctrlBtn(btn) {
+            return ctrl(btn.dataset.service || '', btn.dataset.action || '', btn, btn.dataset.scope || 'system');
+        }
         async function ctrl(name, action, btn, scope){
             const labels = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar' };
             if (action !== 'start') {
@@ -1327,11 +1358,14 @@
                         '<div><div class="svc-name">' + esc(name) + '</div><div class="svc-detail">' + esc(c.Image || '') + ' · <code>' + esc(c.Ports || 'sem portas publicadas') + '</code></div><div class="svc-detail">' + esc(c.Status || '') + '</div></div>' +
                     '</div>' + badge + '</div>' +
                     '<div class="btns">' +
-                        '<button class="btn b-start" onclick="dockerCtrl(\'' + esc(name) + '\',\'start\',this)"' + (running ? ' disabled' : '') + '><i class="fas fa-play" aria-hidden="true"></i> Iniciar</button>' +
-                        '<button class="btn b-stop" onclick="dockerCtrl(\'' + esc(name) + '\',\'stop\',this)"' + (running ? '' : ' disabled') + '><i class="fas fa-stop" aria-hidden="true"></i> Parar</button>' +
-                        '<button class="btn b-restart" onclick="dockerCtrl(\'' + esc(name) + '\',\'restart\',this)"><i class="fas fa-redo" aria-hidden="true"></i> Reiniciar</button>' +
+                        '<button class="btn b-start" data-container="' + esc(name) + '" data-action="start" onclick="dockerCtrlBtn(this)"' + (running ? ' disabled' : '') + '><i class="fas fa-play" aria-hidden="true"></i> Iniciar</button>' +
+                        '<button class="btn b-stop" data-container="' + esc(name) + '" data-action="stop" onclick="dockerCtrlBtn(this)"' + (running ? '' : ' disabled') + '><i class="fas fa-stop" aria-hidden="true"></i> Parar</button>' +
+                        '<button class="btn b-restart" data-container="' + esc(name) + '" data-action="restart" onclick="dockerCtrlBtn(this)"><i class="fas fa-redo" aria-hidden="true"></i> Reiniciar</button>' +
                     '</div></div>';
             }).join('');
+        }
+        function dockerCtrlBtn(btn) {
+            return dockerCtrl(btn.dataset.container || '', btn.dataset.action || '', btn);
         }
         async function dockerCtrl(container, action, btn) {
             const labels = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar' };
@@ -1444,9 +1478,10 @@
                     ? 'Detectado via ' + esc(a.status || 'ativo')
                     : (a.start ? 'Parado — pronto para iniciar' : 'Nenhum comando de inicialização (defina "start" em apps.json)');
                 if (a.depsMissing) detail2 += ' · <span style="color:var(--orange)">dependências não instaladas</span>';
-                const openBtn = a.url
-                    ? '<a class="btn b-open" href="' + esc(a.url) + '" target="_blank" rel="noopener"><i class="fas fa-external-link-alt" aria-hidden="true"></i> Abrir</a>' +
-                      '<button class="btn b-copy" data-url="' + esc(a.url) + '" onclick="copyUrl(this)" title="Copiar URL" aria-label="Copiar URL de ' + esc(a.label || a.name) + '"><i class="fas fa-copy" aria-hidden="true"></i></button>'
+                const safeUrl = safeHttpUrl(a.url);
+                const openBtn = safeUrl
+                    ? '<a class="btn b-open" href="' + esc(safeUrl) + '" target="_blank" rel="noopener"><i class="fas fa-external-link-alt" aria-hidden="true"></i> Abrir</a>' +
+                      '<button class="btn b-copy" data-url="' + esc(safeUrl) + '" onclick="copyUrl(this)" title="Copiar URL" aria-label="Copiar URL de ' + esc(a.label || a.name) + '"><i class="fas fa-copy" aria-hidden="true"></i></button>'
                     : '';
                 const animCls = animate ? ' anim-in' : '';
                 const animStyle = animate ? ' style="animation-delay:' + Math.min(i * 35, 350) + 'ms"' : '';
@@ -1456,9 +1491,9 @@
                         '<div><div class="svc-name">' + esc(a.label || a.name) + '</div><div class="svc-detail">' + detail1 + '</div><div class="svc-detail">' + detail2 + '</div></div>' +
                     '</div>' + scopeBadge(a.scope) + badge + '</div>' +
                     '<div class="btns">' + openBtn +
-                        '<button class="btn b-start" onclick="appsCtrl(\'' + esc(a.id) + '\',\'start\',this,\'' + esc(a.label || a.name) + '\')" ' + (a.running || !a.start ? 'disabled' : '') + '><i class="fas fa-play" aria-hidden="true"></i> Iniciar</button>' +
-                        '<button class="btn b-stop" onclick="appsCtrl(\'' + esc(a.id) + '\',\'stop\',this,\'' + esc(a.label || a.name) + '\')" ' + (a.running ? '' : 'disabled') + '><i class="fas fa-stop" aria-hidden="true"></i> Parar</button>' +
-                        '<button class="btn b-restart" onclick="appsCtrl(\'' + esc(a.id) + '\',\'restart\',this,\'' + esc(a.label || a.name) + '\')" ' + (a.running ? '' : 'disabled') + '><i class="fas fa-redo" aria-hidden="true"></i> Reiniciar</button>' +
+                        '<button class="btn b-start" data-app-id="' + esc(a.id) + '" data-action="start" data-app-label="' + esc(a.label || a.name) + '" onclick="appsCtrlBtn(this)" ' + (a.running || !a.start ? 'disabled' : '') + '><i class="fas fa-play" aria-hidden="true"></i> Iniciar</button>' +
+                        '<button class="btn b-stop" data-app-id="' + esc(a.id) + '" data-action="stop" data-app-label="' + esc(a.label || a.name) + '" onclick="appsCtrlBtn(this)" ' + (a.running ? '' : 'disabled') + '><i class="fas fa-stop" aria-hidden="true"></i> Parar</button>' +
+                        '<button class="btn b-restart" data-app-id="' + esc(a.id) + '" data-action="restart" data-app-label="' + esc(a.label || a.name) + '" onclick="appsCtrlBtn(this)" ' + (a.running ? '' : 'disabled') + '><i class="fas fa-redo" aria-hidden="true"></i> Reiniciar</button>' +
                     '</div></div>';
             }).join('');
         }
@@ -1499,6 +1534,9 @@
             } else fallback();
         }
 
+        function appsCtrlBtn(btn) {
+            return appsCtrl(btn.dataset.appId || '', btn.dataset.action || '', btn, btn.dataset.appLabel || '');
+        }
         async function appsCtrl(id, action, btn, label) {
             const labels = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar' };
             if (action !== 'start') {
@@ -1744,24 +1782,24 @@
                         <div class="hw-grid">
                             <div class="hw-card">
                                 <div class="hw-card-header"><i class="fas fa-building"></i> Fabricante</div>
-                                <div class="hw-row"><span class="hk">Fabricante</span><span class="hv">${d.system.vendor}</span></div>
-                                <div class="hw-row"><span class="hk">Produto</span><span class="hv">${d.system.product}</span></div>
-                                <div class="hw-row"><span class="hk">Família</span><span class="hv">${d.system.family}</span></div>
-                                <div class="hw-row"><span class="hk">Chassis</span><span class="hv">${d.system.chassis}</span></div>
-                                <div class="hw-row"><span class="hk">Serial</span><span class="hv">${d.system.serial}</span></div>
+                                <div class="hw-row"><span class="hk">Fabricante</span><span class="hv">${esc(d.system.vendor)}</span></div>
+                                <div class="hw-row"><span class="hk">Produto</span><span class="hv">${esc(d.system.product)}</span></div>
+                                <div class="hw-row"><span class="hk">Família</span><span class="hv">${esc(d.system.family)}</span></div>
+                                <div class="hw-row"><span class="hk">Chassis</span><span class="hv">${esc(d.system.chassis)}</span></div>
+                                <div class="hw-row"><span class="hk">Serial</span><span class="hv">${esc(d.system.serial)}</span></div>
                             </div>
                             <div class="hw-card">
                                 <div class="hw-card-header"><i class="fas fa-memory"></i> BIOS</div>
-                                <div class="hw-row"><span class="hk">Fabricante</span><span class="hv">${d.bios.vendor}</span></div>
-                                <div class="hw-row"><span class="hk">Versão</span><span class="hv">${d.bios.version}</span></div>
-                                <div class="hw-row"><span class="hk">Data</span><span class="hv">${d.bios.date}</span></div>
+                                <div class="hw-row"><span class="hk">Fabricante</span><span class="hv">${esc(d.bios.vendor)}</span></div>
+                                <div class="hw-row"><span class="hk">Versão</span><span class="hv">${esc(d.bios.version)}</span></div>
+                                <div class="hw-row"><span class="hk">Data</span><span class="hv">${esc(d.bios.date)}</span></div>
                             </div>
                             <div class="hw-card">
                                 <div class="hw-card-header"><i class="fas fa-th"></i> Placa-mãe</div>
-                                <div class="hw-row"><span class="hk">Fabricante</span><span class="hv">${d.board.vendor}</span></div>
-                                <div class="hw-row"><span class="hk">Modelo</span><span class="hv">${d.board.name}</span></div>
-                                <div class="hw-row"><span class="hk">Versão</span><span class="hv">${d.board.version}</span></div>
-                                <div class="hw-row"><span class="hk">Serial</span><span class="hv">${d.board.serial}</span></div>
+                                <div class="hw-row"><span class="hk">Fabricante</span><span class="hv">${esc(d.board.vendor)}</span></div>
+                                <div class="hw-row"><span class="hk">Modelo</span><span class="hv">${esc(d.board.name)}</span></div>
+                                <div class="hw-row"><span class="hk">Versão</span><span class="hv">${esc(d.board.version)}</span></div>
+                                <div class="hw-row"><span class="hk">Serial</span><span class="hv">${esc(d.board.serial)}</span></div>
                             </div>
                         </div>
                     </div>
@@ -1771,13 +1809,13 @@
                         <div class="hw-grid">
                             <div class="hw-card">
                                 <div class="hw-card-header"><i class="fas fa-cpu"></i> CPU</div>
-                                <div class="hw-row"><span class="hk">Fabricante</span><span class="hv">${d.cpu.vendor}</span></div>
-                                <div class="hw-row"><span class="hk">Modelo</span><span class="hv">${d.cpu.model}</span></div>
-                                <div class="hw-row"><span class="hk">Arquitetura</span><span class="hv">${d.cpu.arch}</span></div>
-                                <div class="hw-row"><span class="hk">Frequência</span><span class="hv">${d.cpu.mhz} MHz</span></div>
-                                <div class="hw-row"><span class="hk">Cache</span><span class="hv">${d.cpu.cache}</span></div>
-                                <div class="hw-row"><span class="hk">Núcleos</span><span class="hv">${d.cpu.cores}</span></div>
-                                <div class="hw-row"><span class="hk">Threads</span><span class="hv">${d.cpu.threads}</span></div>
+                                <div class="hw-row"><span class="hk">Fabricante</span><span class="hv">${esc(d.cpu.vendor)}</span></div>
+                                <div class="hw-row"><span class="hk">Modelo</span><span class="hv">${esc(d.cpu.model)}</span></div>
+                                <div class="hw-row"><span class="hk">Arquitetura</span><span class="hv">${esc(d.cpu.arch)}</span></div>
+                                <div class="hw-row"><span class="hk">Frequência</span><span class="hv">${esc(d.cpu.mhz)} MHz</span></div>
+                                <div class="hw-row"><span class="hk">Cache</span><span class="hv">${esc(d.cpu.cache)}</span></div>
+                                <div class="hw-row"><span class="hk">Núcleos</span><span class="hv">${esc(d.cpu.cores)}</span></div>
+                                <div class="hw-row"><span class="hk">Threads</span><span class="hv">${esc(d.cpu.threads)}</span></div>
                             </div>
                             <div class="hw-card">
                                 <div class="hw-card-header"><i class="fas fa-list"></i> Flags</div>
@@ -1791,20 +1829,20 @@
                         <div class="hw-grid">
                             <div class="hw-card">
                                 <div class="hw-card-header"><i class="fas fa-tv"></i> GPU</div>
-                                <div class="hw-row"><span class="hk">Display</span><span class="hv">${d.gpu || 'N/A'}</span></div>
-                                ${d.gpu2 ? '<div class="hw-row"><span class="hk">Secundária</span><span class="hv">'+d.gpu2+'</span></div>' : ''}
+                                <div class="hw-row"><span class="hk">Display</span><span class="hv">${esc(d.gpu || 'N/A')}</span></div>
+                                ${d.gpu2 ? '<div class="hw-row"><span class="hk">Secundária</span><span class="hv">'+esc(d.gpu2)+'</span></div>' : ''}
                             </div>
                             <div class="hw-card">
                                 <div class="hw-card-header"><i class="fas fa-volume-up"></i> Áudio</div>
-                                <div class="hw-row"><span class="hk">Dispositivo</span><span class="hv">${d.audio || 'N/A'}</span></div>
+                                <div class="hw-row"><span class="hk">Dispositivo</span><span class="hv">${esc(d.audio || 'N/A')}</span></div>
                             </div>
                             <div class="hw-card">
                                 <div class="hw-card-header"><i class="fas fa-ethernet"></i> Rede PCI</div>
-                                ${(d.net_pci||[]).map(n => '<div class="hw-row"><span class="hv">'+n+'</span></div>').join('') || '<div class="hw-row"><span class="hv">N/A</span></div>'}
+                                ${(d.net_pci||[]).map(n => '<div class="hw-row"><span class="hv">'+esc(n)+'</span></div>').join('') || '<div class="hw-row"><span class="hv">N/A</span></div>'}
                             </div>
                             <div class="hw-card">
                                 <div class="hw-card-header"><i class="fas fa-usb"></i> USB</div>
-                                <div class="hw-row"><span class="hk">Controladores</span><span class="hv">${d.usb_controllers}</span></div>
+                                <div class="hw-row"><span class="hk">Controladores</span><span class="hv">${esc(d.usb_controllers)}</span></div>
                             </div>
                         </div>
                     </div>
@@ -1814,29 +1852,29 @@
                         <div class="hw-grid">
                             <div class="hw-card">
                                 <div class="hw-card-header"><i class="fas fa-memory"></i> Memória RAM</div>
-                                <div class="hw-row"><span class="hk">Total</span><span class="hv">${d.memory.total_mb} MB</span></div>
-                                <div class="hw-row"><span class="hk">Slots</span><span class="hv">${d.memory.dimms}</span></div>
-                                <div class="hw-row"><span class="hk">Tipo</span><span class="hv">${d.memory.type}</span></div>
-                                <div class="hw-row"><span class="hk">Velocidade</span><span class="hv">${d.memory.speed}</span></div>
+                                <div class="hw-row"><span class="hk">Total</span><span class="hv">${esc(d.memory.total_mb)} MB</span></div>
+                                <div class="hw-row"><span class="hk">Slots</span><span class="hv">${esc(d.memory.dimms)}</span></div>
+                                <div class="hw-row"><span class="hk">Tipo</span><span class="hv">${esc(d.memory.type)}</span></div>
+                                <div class="hw-row"><span class="hk">Velocidade</span><span class="hv">${esc(d.memory.speed)}</span></div>
                             </div>
                             <div class="hw-card">
                                 <div class="hw-card-header"><i class="fas fa-hdd"></i> Discos</div>
-                                ${(d.storage||[]).map(s => '<div class="hw-row"><span class="hk">'+s.name+' ('+s.size+')</span><span class="hv">'+s.model+'</span></div>').join('') || '<div class="hw-row"><span class="hv">N/A</span></div>'}
+                                ${(d.storage||[]).map(s => '<div class="hw-row"><span class="hk">'+esc(s.name)+' ('+esc(s.size)+')</span><span class="hv">'+esc(s.model)+'</span></div>').join('') || '<div class="hw-row"><span class="hv">N/A</span></div>'}
                             </div>
                             <div class="hw-card">
                                 <div class="hw-card-header"><i class="fas fa-battery-half"></i> Bateria</div>
-                                <div class="hw-row"><span class="hk">Status</span><span class="hv">${d.battery.status}</span></div>
-                                <div class="hw-row"><span class="hk">Carga</span><span class="hv">${d.battery.percent}%</span></div>
+                                <div class="hw-row"><span class="hk">Status</span><span class="hv">${esc(d.battery.status)}</span></div>
+                                <div class="hw-row"><span class="hk">Carga</span><span class="hv">${esc(d.battery.percent)}%</span></div>
                             </div>
                             <div class="hw-card" id="hw-thermal">
                                 <div class="hw-card-header"><i class="fas fa-thermometer-half"></i> Temperatura</div>
-                                <div class="hw-row"><span class="hk">Core</span><span class="hv">${d.thermal.core}</span></div>
-                                <div class="hw-row"><span class="hk">CPU</span><span class="hv">${d.thermal.cpu}</span></div>
-                                <div class="hw-row"><span class="hk">Ventoinhas</span><span class="hv">${d.thermal.fans}</span></div>
+                                <div class="hw-row"><span class="hk">Core</span><span class="hv">${esc(d.thermal.core)}</span></div>
+                                <div class="hw-row"><span class="hk">CPU</span><span class="hv">${esc(d.thermal.cpu)}</span></div>
+                                <div class="hw-row"><span class="hk">Ventoinhas</span><span class="hv">${esc(d.thermal.fans)}</span></div>
                             </div>
                             <div class="hw-card">
                                 <div class="hw-card-header"><i class="fas fa-microchip"></i> Chipset</div>
-                                <div class="hw-row"><span class="hv">${d.chipset || 'N/A'}</span></div>
+                                <div class="hw-row"><span class="hv">${esc(d.chipset || 'N/A')}</span></div>
                             </div>
                         </div>
                     </div>
@@ -1887,7 +1925,7 @@
         loadInsights();
         loadServerList();
         connectWs();
-        setInterval(() => loadSystem(), 5000);
+        setInterval(() => { if (!wsConnected) loadSystem(); }, 5000);
         setInterval(() => loadServices(), 12000);
         setInterval(() => loadDocker(), 12000);
         setInterval(() => loadHardware(), 30000);

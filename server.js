@@ -14,6 +14,8 @@ const HOST = process.env.CONTROLAPPS_HOST || '127.0.0.1';
 const TOKEN = process.env.CONTROLAPPS_TOKEN || '';
 const CONTROL_PATHS = new Set(['/api/kill', '/api/restart-port', '/api/control', '/api/docker-control', '/api/apps-control', '/api/optimize/run', '/api/terminal/run']);
 const RATE_LIMIT = 30, RATE_WINDOW_MS = 60000;
+const MAX_BODY_BYTES = 64 * 1024;
+const MAX_WS_BUF = 64 * 1024;
 // Histórico de CPU/memória compartilhado com os insights (history.js).
 const history = require('./history');
 function recordSample(data) {
@@ -65,17 +67,73 @@ function authorized(req) {
     if (h.startsWith('Bearer ') && tokenMatches(h.slice(7))) return true;
     return tokenMatches(req.headers['x-controlapps-token'] || '');
 }
-function isRateLimited(req) {
+function isAllowedOrigin(req) {
+    const origin = req.headers.origin;
+    if (!origin) return true;
+    const host = String(req.headers.host || '').toLowerCase();
+    if (!host) return false;
+    try {
+        const u = new URL(String(origin));
+        return (u.protocol === 'http:' || u.protocol === 'https:') && u.host.toLowerCase() === host;
+    } catch (e) { return false; }
+}
+function isRateLimited(req, pathname) {
     if (req.method !== 'POST') return false;
-    let p = req.url || '';
-    try { p = new URL(p, 'http://localhost').pathname; } catch (e) { /* usa cru */ }
-    if (!CONTROL_PATHS.has(p)) return false;
+    if (!CONTROL_PATHS.has(pathname)) return false;
     const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
     const now = Date.now();
+    if (rateHits.size > 500) {
+        for (const [k, v] of rateHits) {
+            const fresh = v.filter(t => now - t < RATE_WINDOW_MS);
+            if (fresh.length) rateHits.set(k, fresh); else rateHits.delete(k);
+        }
+    }
     const arr = (rateHits.get(ip) || []).filter(t => now - t < RATE_WINDOW_MS);
     if (arr.length >= RATE_LIMIT) { rateHits.set(ip, arr); return true; }
     arr.push(now); rateHits.set(ip, arr);
     return false;
+}
+function readJsonBody(req, maxBytes) {
+    const limit = maxBytes || MAX_BODY_BYTES;
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        let size = 0;
+        let done = false;
+        req.on('data', chunk => {
+            if (done) return;
+            size += chunk.length;
+            if (size > limit) {
+                done = true;
+                reject({ status: 413, message: 'Corpo da requisição excede o limite permitido' });
+                req.pause();
+                return;
+            }
+            chunks.push(chunk);
+        });
+        req.on('end', () => {
+            if (done) return;
+            done = true;
+            try {
+                const text = Buffer.concat(chunks).toString('utf8');
+                const parsed = JSON.parse(text);
+                if (!parsed || typeof parsed !== 'object') return reject({ status: 400, message: 'JSON inválido' });
+                resolve(parsed);
+            } catch (e) {
+                reject({ status: 400, message: 'JSON inválido' });
+            }
+        });
+        req.on('error', err => {
+            if (done) return;
+            done = true;
+            reject({ status: 400, message: err.message || 'Erro ao ler requisição' });
+        });
+    });
+}
+function sendJson(res, status, obj) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (status === 413) headers.Connection = 'close';
+    res.writeHead(status, headers);
+    res.end(JSON.stringify(obj));
 }
 // Log de ações de controle em .run/actions.log (uma linha JSON por ação).
 function logAction(req, action, detail, ok) {
@@ -224,8 +282,8 @@ function runTerminalCommand(command) {
 // Push de "tick" a cada 5s para o Dashboard atualizar sem polling próprio.
 // Handshake RFC6455 com crypto do stdlib; frames do cliente só para close/ping.
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-function wsFrame(text, opcode) {
-    const payload = Buffer.from(String(text), 'utf8');
+function wsFrame(data, opcode) {
+    const payload = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8');
     let header;
     if (payload.length < 126) header = Buffer.from([0x80 | (opcode || 1), payload.length]);
     else if (payload.length < 65536) { header = Buffer.alloc(4); header[0] = 0x80 | (opcode || 1); header[1] = 126; header.writeUInt16BE(payload.length, 2); }
@@ -234,369 +292,310 @@ function wsFrame(text, opcode) {
 }
 
 const server = http.createServer((req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
 
     if (req.method === 'OPTIONS') {
-        res.writeHead(200);
+        if (!isAllowedOrigin(req)) {
+            res.writeHead(403);
+            res.end();
+            return;
+        }
+        res.writeHead(204);
         res.end();
         return;
     }
 
-    if (String(req.url || '').startsWith('/api/')) {
-        if (!authorized(req)) {
-            res.writeHead(401, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: false, error: 'não autorizado: defina CONTROLAPPS_TOKEN no servidor e informe o token no botão Token da interface' }));
+    let parsedUrl;
+    try {
+        parsedUrl = new URL(req.url || '/', 'http://localhost');
+    } catch (e) {
+        res.writeHead(400);
+        res.end('URL inválida');
+        return;
+    }
+    const pathname = parsedUrl.pathname;
+
+    if (pathname.startsWith('/api/')) {
+        if (!isAllowedOrigin(req)) {
+            sendJson(res, 403, { success: false, error: 'origem não permitida' });
             return;
         }
-        if (isRateLimited(req)) {
-            res.writeHead(429, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: false, message: 'Muitas ações em pouco tempo. Aguarde alguns segundos e tente novamente.' }));
+        if (req.method === 'POST' && req.headers.origin) {
+            const ct = String(req.headers['content-type'] || '').toLowerCase();
+            if (!ct.startsWith('application/json')) {
+                sendJson(res, 415, { success: false, message: 'Content-Type deve ser application/json' });
+                return;
+            }
+        }
+        if (!authorized(req)) {
+            sendJson(res, 401, { success: false, error: 'não autorizado: defina CONTROLAPPS_TOKEN no servidor e informe o token no botão Token da interface' });
+            return;
+        }
+        if (isRateLimited(req, pathname)) {
+            sendJson(res, 429, { success: false, message: 'Muitas ações em pouco tempo. Aguarde alguns segundos e tente novamente.' });
             return;
         }
     }
 
-    if (req.url === '/api/system') {
+    if (pathname === '/api/system' && req.method === 'GET') {
         platform.getSystem().then(data => {
             data.history = recordSample(data);
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify(data));
+            sendJson(res, 200, data);
         }).catch(err => {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: err.message }));
+            sendJson(res, 500, { error: err.message });
         });
         return;
     }
 
-    if (req.url === '/api/hardware') {
+    if (pathname === '/api/hardware' && req.method === 'GET') {
         platform.getHardware().then(data => {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify(data));
+            sendJson(res, 200, data);
         }).catch(err => {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: err.message }));
+            sendJson(res, 500, { error: err.message });
         });
         return;
     }
 
-    if (req.url === '/api/os') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ name: platform.getOsName() }));
+    if (pathname === '/api/os' && req.method === 'GET') {
+        sendJson(res, 200, { name: platform.getOsName() });
         return;
     }
 
-    if (req.url === '/api/list') {
+    if (pathname === '/api/list' && req.method === 'GET') {
         platform.listServices().then(data => {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify(data));
+            sendJson(res, 200, data);
         }).catch(err => {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: err.message }));
+            sendJson(res, 500, { error: err.message });
         });
         return;
     }
 
-    if (req.url === '/api/kill' && req.method === 'POST') {
-        let body = '';
-        req.on('data', chunk => body += chunk);
-        req.on('end', () => {
-            try {
-                const { pid } = JSON.parse(body);
-                if (!pid || isNaN(pid)) {
-                    res.writeHead(400, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ success: false, message: 'PID inválido' }));
-                    return;
-                }
-                platform.killPid(Number(pid)).then(r => {
-                    logAction(req, 'kill', 'pid=' + pid, r.success);
-                    res.writeHead(200, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify(r));
-                });
-            } catch (e) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
+    if (pathname === '/api/kill' && req.method === 'POST') {
+        readJsonBody(req).then(({ pid }) => {
+            const n = Number(pid);
+            if (!Number.isInteger(n) || n <= 1) {
+                sendJson(res, 400, { success: false, message: 'PID inválido' });
+                return;
             }
+            return platform.killPid(n).then(r => {
+                logAction(req, 'kill', 'pid=' + n, r.success);
+                sendJson(res, 200, r);
+            });
+        }).catch(e => {
+            sendJson(res, e.status || 400, { success: false, message: e.message || 'JSON inválido' });
         });
         return;
     }
 
-    if (req.url === '/api/restart-port' && req.method === 'POST') {
-        let body = '';
-        req.on('data', chunk => body += chunk);
-        req.on('end', () => {
-            try {
-                const { pid, port } = JSON.parse(body);
-                if (!pid || isNaN(pid)) {
-                    res.writeHead(400, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ success: false, message: 'PID inválido' }));
-                    return;
-                }
-                restartProcess(Number(pid), port).then(r => {
-                    logAction(req, 'restart-port', 'pid=' + pid + (port ? ' porta=' + port : ''), r.success);
-                    res.writeHead(200, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify(r));
-                }).catch(err => {
-                    res.writeHead(200, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ success: false, message: 'Erro ao reiniciar: ' + err.message }));
-                });
-            } catch (e) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
+    if (pathname === '/api/restart-port' && req.method === 'POST') {
+        readJsonBody(req).then(({ pid, port }) => {
+            const n = Number(pid);
+            if (!Number.isInteger(n) || n <= 1) {
+                sendJson(res, 400, { success: false, message: 'PID inválido' });
+                return;
             }
+            return restartProcess(n, port).then(r => {
+                logAction(req, 'restart-port', 'pid=' + n + (port ? ' porta=' + port : ''), r.success);
+                sendJson(res, 200, r);
+            }).catch(err => {
+                sendJson(res, 200, { success: false, message: 'Erro ao reiniciar: ' + err.message });
+            });
+        }).catch(e => {
+            sendJson(res, e.status || 400, { success: false, message: e.message || 'JSON inválido' });
         });
         return;
     }
 
-    if (req.url === '/api/control' && req.method === 'POST') {
-        let body = '';
-        req.on('data', chunk => body += chunk);
-        req.on('end', () => {
-            try {
-                const { action, service, scope } = JSON.parse(body);
-                if (!['start', 'stop', 'restart'].includes(action)) {
-                    res.writeHead(200, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ success: false, message: 'Ação inválida' }));
-                    return;
-                }
-                if (typeof service !== 'string' || !service || service.length > 200 || /[\0\r\n]/.test(service)) {
-                    res.writeHead(200, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ success: false, message: 'Serviço inválido' }));
-                    return;
-                }
-                platform.controlService(action, service, scope === 'user' ? 'user' : 'system').then(r => {
-                    logAction(req, 'control', action + ' ' + service + ' (' + (scope === 'user' ? 'user' : 'system') + ')', r.success);
-                    res.writeHead(200, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify(r));
-                }).catch(err => {
-                    res.writeHead(200, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ success: false, message: err.message }));
-                });
-            } catch (e) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
+    if (pathname === '/api/control' && req.method === 'POST') {
+        readJsonBody(req).then(({ action, service, scope }) => {
+            if (!['start', 'stop', 'restart'].includes(action)) {
+                sendJson(res, 400, { success: false, message: 'Ação inválida' });
+                return;
             }
+            if (typeof service !== 'string' || !service || service.length > 200 || service.startsWith('-') || /[\0\r\n]/.test(service)) {
+                sendJson(res, 400, { success: false, message: 'Serviço inválido' });
+                return;
+            }
+            return platform.controlService(action, service, scope === 'user' ? 'user' : 'system').then(r => {
+                logAction(req, 'control', action + ' ' + service + ' (' + (scope === 'user' ? 'user' : 'system') + ')', r.success);
+                sendJson(res, 200, r);
+            }).catch(err => {
+                sendJson(res, 200, { success: false, message: err.message });
+            });
+        }).catch(e => {
+            sendJson(res, e.status || 400, { success: false, message: e.message || 'JSON inválido' });
         });
         return;
     }
 
-    if (req.url === '/api/docker' && req.method === 'GET') {
+    if (pathname === '/api/docker' && req.method === 'GET') {
         execFile('docker', ['ps', '-a', '--format', '{{json .}}'], { timeout: 10000 }, (err, stdout) => {
             if (err) {
-                res.writeHead(200, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ containers: [], available: false, error: err.message }));
+                sendJson(res, 200, { containers: [], available: false, error: err.message });
                 return;
             }
             const containers = stdout.split('\n').filter(Boolean).map(line => {
                 try { return JSON.parse(line); } catch (e) { return null; }
             }).filter(Boolean);
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ containers: containers, available: true }));
+            sendJson(res, 200, { containers: containers, available: true });
         });
         return;
     }
 
-    if (req.url === '/api/docker-control' && req.method === 'POST') {
-        let body = '';
-        req.on('data', chunk => body += chunk);
-        req.on('end', () => {
-            let parsed;
-            try { parsed = JSON.parse(body); } catch (e) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
-                return;
-            }
+    if (pathname === '/api/docker-control' && req.method === 'POST') {
+        readJsonBody(req).then(parsed => {
             const action = parsed.action;
             const container = parsed.container;
             if (!['start', 'stop', 'restart'].includes(action)) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'Ação inválida (use start, stop ou restart)' }));
+                sendJson(res, 400, { success: false, message: 'Ação inválida (use start, stop ou restart)' });
                 return;
             }
             if (!container || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(String(container))) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'Container inválido' }));
+                sendJson(res, 400, { success: false, message: 'Container inválido' });
                 return;
             }
             execFile('docker', [action, String(container)], { timeout: 60000 }, (err, stdout, stderr) => {
                 logAction(req, 'docker-control', action + ' ' + container, !err);
                 const detail = (stderr || stdout || '').trim();
                 if (err) {
-                    res.writeHead(200, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ success: false, message: detail || err.message }));
+                    sendJson(res, 200, { success: false, message: detail || err.message });
                     return;
                 }
-                res.writeHead(200, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: true, message: 'Container ' + container + ': ação ' + action + ' concluída' }));
+                sendJson(res, 200, { success: true, message: 'Container ' + container + ': ação ' + action + ' concluída' });
             });
-        });
-        return;
-    }
-
-    if (req.url === '/api/apps' && req.method === 'GET') {
-        apps.appsPayload().then(payload => {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify(payload));
         }).catch(e => {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ dir: null, apps: [], error: e.message }));
+            sendJson(res, e.status || 400, { success: false, message: e.message || 'JSON inválido' });
         });
         return;
     }
 
-    if (req.url === '/api/apps-control' && req.method === 'POST') {
-        let body = '';
-        req.on('data', chunk => body += chunk);
-        req.on('end', () => {
-            let parsed;
-            try { parsed = JSON.parse(body); } catch (e) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
-                return;
-            }
-            const { id, action } = parsed;
+    if (pathname === '/api/apps' && req.method === 'GET') {
+        apps.appsPayload().then(payload => {
+            sendJson(res, 200, payload);
+        }).catch(e => {
+            sendJson(res, 500, { dir: null, apps: [], error: e.message });
+        });
+        return;
+    }
+
+    if (pathname === '/api/apps-control' && req.method === 'POST') {
+        readJsonBody(req).then(({ id, action }) => {
             if (typeof id !== 'string' || !id || id.length > 300 || id.includes('\0')) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'Aplicativo inválido' }));
+                sendJson(res, 400, { success: false, message: 'Aplicativo inválido' });
                 return;
             }
             if (!['start', 'stop', 'restart'].includes(action)) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'Ação inválida (use start, stop ou restart)' }));
+                sendJson(res, 400, { success: false, message: 'Ação inválida (use start, stop ou restart)' });
                 return;
             }
-            apps.controlApp(id, action).then(r => {
+            return apps.controlApp(id, action).then(r => {
                 logAction(req, 'apps-control', action + ' ' + id, r.success);
-                res.writeHead(200, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify(r));
+                sendJson(res, 200, r);
             }).catch(e => {
-                res.writeHead(500, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: e.message }));
+                sendJson(res, 500, { success: false, message: e.message });
             });
-        });
-        return;
-    }
-
-    if (req.url === '/api/optimize/scan' && req.method === 'GET') {
-        smart.scanAll().then(payload => {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify(payload));
         }).catch(e => {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: e.message }));
+            sendJson(res, e.status || 400, { success: false, message: e.message || 'JSON inválido' });
         });
         return;
     }
 
-    if (req.url === '/api/optimize/run' && req.method === 'POST') {
-        let body = '';
-        req.on('data', chunk => body += chunk);
-        req.on('end', () => {
-            let parsed;
-            try { parsed = JSON.parse(body); } catch (e) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
-                return;
-            }
+    if (pathname === '/api/optimize/scan' && req.method === 'GET') {
+        smart.scanAll().then(payload => {
+            sendJson(res, 200, payload);
+        }).catch(e => {
+            sendJson(res, 500, { error: e.message });
+        });
+        return;
+    }
+
+    if (pathname === '/api/optimize/run' && req.method === 'POST') {
+        readJsonBody(req).then(parsed => {
             const actions = parsed.actions;
             if (!Array.isArray(actions) || actions.length === 0 || actions.length > 200 ||
                 !actions.every(a => a && typeof a.type === 'string')) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'Ações inválidas' }));
+                sendJson(res, 400, { success: false, message: 'Ações inválidas' });
                 return;
             }
-            smart.runCleanup(actions).then(r => {
+            return smart.runCleanup(actions).then(r => {
                 logAction(req, 'optimize/run', actions.map(a => a.type).join(',') + ' freed=' + r.totalFreed, (r.results || []).every(x => x.ok));
-                res.writeHead(200, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: true, ...r }));
+                sendJson(res, 200, { success: true, ...r });
             }).catch(e => {
-                res.writeHead(500, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: e.message }));
+                sendJson(res, 500, { success: false, message: e.message });
             });
-        });
-        return;
-    }
-
-    if (req.url.startsWith('/api/insights') && req.method === 'GET') {
-        let force = false;
-        try { force = new URL(req.url, 'http://localhost').searchParams.get('force') === '1'; } catch (e) { /* ignore */ }
-        smart.insights(force).then(payload => {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify(payload));
         }).catch(e => {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: e.message }));
+            sendJson(res, e.status || 400, { success: false, message: e.message || 'JSON inválido' });
         });
         return;
     }
 
-    if (req.url === '/api/servers' && req.method === 'GET') {
+    if (pathname === '/api/insights' && req.method === 'GET') {
+        const force = parsedUrl.searchParams.get('force') === '1';
+        smart.insights(force).then(payload => {
+            sendJson(res, 200, payload);
+        }).catch(e => {
+            sendJson(res, 500, { error: e.message });
+        });
+        return;
+    }
+
+    if (pathname === '/api/servers' && req.method === 'GET') {
         const remotes = loadServersConfig().map(x => ({ id: x.id, name: x.name, url: x.url, local: false }));
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ servers: [{ id: 'local', name: 'Este PC', url: '', local: true }, ...remotes] }));
+        sendJson(res, 200, { servers: [{ id: 'local', name: 'Este PC', url: '', local: true }, ...remotes] });
         return;
     }
 
-    if (String(req.url || '').startsWith('/api/servers/') && req.method === 'GET') {
+    const serverProxyMatch = req.method === 'GET' ? pathname.match(/^\/api\/servers\/([^/]+)\/system$/) : null;
+    if (serverProxyMatch) {
         let sid = '';
-        try { sid = decodeURIComponent(new URL(req.url, 'http://localhost').pathname.slice('/api/servers/'.length).split('/')[0]); } catch (e) { /* ignore */ }
+        try { sid = decodeURIComponent(serverProxyMatch[1]); } catch (e) { /* ignore */ }
         proxyServerSystem(sid).then(r => {
-            res.writeHead(r.status, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify(r.body));
+            sendJson(res, r.status, r.body);
         });
         return;
     }
 
-    if (req.url === '/api/terminal/run' && req.method === 'POST') {
-        let body = '';
-        req.on('data', chunk => body += chunk);
-        req.on('end', () => {
-            if (!TERMINAL_ENABLED) {
-                res.writeHead(403, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'Terminal web desligado. Para habilitar: CONTROLAPPS_TERMINAL=1 no servidor (e CONTROLAPPS_TOKEN definido).' }));
-                return;
-            }
-            if (!TOKEN) {
-                res.writeHead(403, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'Terminal exige autenticação: defina CONTROLAPPS_TOKEN no servidor.' }));
-                return;
-            }
-            let parsed;
-            try { parsed = JSON.parse(body); } catch (e) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'JSON inválido' }));
-                return;
-            }
+    if (pathname === '/api/terminal/run' && req.method === 'POST') {
+        if (!TERMINAL_ENABLED) {
+            sendJson(res, 403, { success: false, message: 'Terminal web desligado. Para habilitar: CONTROLAPPS_TERMINAL=1 no servidor (e CONTROLAPPS_TOKEN definido).' });
+            return;
+        }
+        if (!TOKEN) {
+            sendJson(res, 403, { success: false, message: 'Terminal exige autenticação: defina CONTROLAPPS_TOKEN no servidor.' });
+            return;
+        }
+        readJsonBody(req).then(parsed => {
             const command = String(parsed.command || '');
             if (!command.trim() || command.length > 2000) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ success: false, message: 'Comando inválido' }));
+                sendJson(res, 400, { success: false, message: 'Comando inválido' });
                 return;
             }
-            runTerminalCommand(command).then(r => {
+            return runTerminalCommand(command).then(r => {
                 logAction(req, 'terminal', command.slice(0, 80), r.success);
-                res.writeHead(200, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify(r));
+                sendJson(res, 200, r);
             });
+        }).catch(e => {
+            sendJson(res, e.status || 400, { success: false, message: e.message || 'JSON inválido' });
         });
         return;
     }
 
-    if (req.url === '/api/export.csv' && req.method === 'GET') {
+    if (pathname === '/api/export.csv' && req.method === 'GET') {
         buildReportCsv().then(csv => {
             const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
             res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="controlapps-relatorio-' + stamp + '.csv"' });
             res.end(csv);
         }).catch(err => {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: err.message }));
+            sendJson(res, 500, { error: err.message });
         });
         return;
     }
 
     let urlPath;
     try {
-        urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+        urlPath = decodeURIComponent(pathname);
     } catch (e) {
         res.writeHead(400);
         res.end('URL inválida');
@@ -632,6 +631,9 @@ server.on('upgrade', (req, socket) => {
         pathname = u.pathname; tokenQ = u.searchParams.get('token') || '';
     } catch (e) { /* ignore */ }
     if (pathname !== '/ws') { socket.destroy(); return; }
+    if (!isAllowedOrigin(req)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return;
+    }
     if (TOKEN && !tokenMatches(tokenQ) && !tokenMatches(String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')) && !tokenMatches(req.headers['x-controlapps-token'] || '')) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return;
     }
@@ -645,6 +647,7 @@ server.on('upgrade', (req, socket) => {
     let buf = Buffer.alloc(0);
     const cleanup = () => { clearInterval(timer); try { socket.destroy(); } catch (e) { /* ignore */ } };
     socket.on('data', chunk => {
+        if (buf.length + chunk.length > MAX_WS_BUF) { cleanup(); return; }
         buf = Buffer.concat([buf, chunk]);
         while (buf.length >= 2) {
             const opcode = buf[0] & 0x0f;
@@ -653,9 +656,14 @@ server.on('upgrade', (req, socket) => {
             let off = 2;
             if (len === 126) { if (buf.length < off + 2) return; len = buf.readUInt16BE(off); off += 2; }
             else if (len === 127) { if (buf.length < off + 8) return; len = Number(buf.readBigUInt64BE(off)); off += 8; }
-            if (masked) { if (buf.length < off + 4) return; off += 4; }
+            if (len > MAX_WS_BUF) { cleanup(); return; }
+            let maskKey = null;
+            if (masked) { if (buf.length < off + 4) return; maskKey = buf.subarray(off, off + 4); off += 4; }
             if (buf.length < off + len) return;
-            const payload = buf.subarray(off, off + len);
+            const payload = Buffer.from(buf.subarray(off, off + len));
+            if (maskKey) {
+                for (let i = 0; i < payload.length; i++) payload[i] ^= maskKey[i & 3];
+            }
             buf = buf.subarray(off + len);
             if (opcode === 8) { cleanup(); return; }
             if (opcode === 9) { try { socket.write(wsFrame(payload, 10)); } catch (e) { /* ignore */ } }
@@ -667,5 +675,9 @@ server.on('upgrade', (req, socket) => {
 
 server.listen(PORT, HOST, () => {
     console.log(`ControlApps rodando em http://${HOST}:${PORT}`);
-    if (HOST === '0.0.0.0') console.log('Aviso: escutando em todas as interfaces (rede local), sem autenticação.');
+    if (HOST === '0.0.0.0' || HOST === '::') {
+        console.log(TOKEN
+            ? 'Aviso: escutando em todas as interfaces (rede local) com autenticação por token.'
+            : 'Aviso: escutando em todas as interfaces (rede local), sem autenticação — defina CONTROLAPPS_TOKEN.');
+    }
 });
