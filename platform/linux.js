@@ -258,7 +258,7 @@ function controlService(action, service, scope) {
 
 // Mata um processo (endpoint /api/kill e /api/restart-port: semântica kill -9).
 // Tenta direto primeiro (processo do próprio usuário dispensa sudo); sem
-// permissão, cai para `sudo kill -9` (pode exigir senha no terminal).
+// permissão, tenta `sudo -n kill -9` (falha rápido sem travar esperando senha).
 function killPid(pid) {
     return new Promise(resolve => {
         try {
@@ -268,8 +268,14 @@ function killPid(pid) {
             if (e.code === 'ESRCH') return resolve({ success: false, message: 'Erro ao matar processo: processo ' + pid + ' não encontrado' });
             if (e.code !== 'EPERM') return resolve({ success: false, message: 'Erro ao matar processo: ' + e.message });
         }
-        execFile('sudo', ['kill', '-9', String(pid)], { timeout: 10000 }, (err) => {
-            if (err) return resolve({ success: false, message: 'Erro ao matar processo: ' + err.message });
+        execFile('sudo', ['-n', 'kill', '-9', String(pid)], { timeout: 10000 }, (err, stdout, stderr) => {
+            if (err) {
+                const detail = String(stderr || stdout || err.message || '').trim();
+                const hint = /password|senha|tty|askpass/i.test(detail)
+                    ? 'sem permissão (exige sudo no terminal: sudo kill -9 ' + pid + ')'
+                    : detail;
+                return resolve({ success: false, message: 'Erro ao matar processo: ' + hint });
+            }
             resolve({ success: true, message: `Processo ${pid} finalizado` });
         });
     });
