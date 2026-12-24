@@ -51,6 +51,27 @@ async function main() {
     assert.deepStrictEqual(ports[0], { port: '5555', name: 'unknown', pid: '6170', addr: '127.0.0.1:5555' });
     assert.strictEqual(ports[1].addr, ':::8080');
 
+    // netstat localizado (PT-BR, FR com espaço no estado, DE)
+    const netstatLocalized = [
+        '  TCP    127.0.0.1:3000         0.0.0.0:0              ESCUTANDO       7001',
+        '  TCP    0.0.0.0:8000           0.0.0.0:0              À L\'ÉCOUTE      7002',
+        '  TCP    [::]:9000              [::]:0                 ABHÖREN         7003',
+        '  TCP    127.0.0.1:3000         127.0.0.1:51234        ESTABLISHED     7001',
+    ].join('\r\n');
+    const locPorts = common.parseNetstatAno(netstatLocalized);
+    assert.strictEqual(locPorts.length, 3, 'netstat localizado: 3 portas em escuta');
+    assert.deepStrictEqual(locPorts.map(p => p.port), ['3000', '8000', '9000']);
+    assert.deepStrictEqual(locPorts.map(p => p.pid), ['7001', '7002', '7003']);
+
+    // fmtNetSpeed (número em bps e string formatada do LinkSpeed) e parsePsDate (PowerShell 5.1 e ISO)
+    assert.strictEqual(common.fmtNetSpeed(1000000000), '1 Gbps');
+    assert.strictEqual(common.fmtNetSpeed(100000000), '100 Mbps');
+    assert.strictEqual(common.fmtNetSpeed('1 Gbps'), '1 Gbps');
+    assert.strictEqual(common.fmtNetSpeed(null), 'N/A');
+    assert.strictEqual(common.parsePsDate('/Date(1609459200000)/'), '2021-01-01');
+    assert.strictEqual(common.parsePsDate('2023-05-12T00:00:00Z'), '2023-05-12');
+    assert.strictEqual(common.parsePsDate(null), 'N/A');
+
     const tasklist = '"node.exe","6170","Console","1","45.000 K"\r\n"svchost.exe","1024","Services","0","12.000 K"';
     const names = common.parseTasklistCsv(tasklist);
     assert.strictEqual(names.get('6170'), 'node.exe');

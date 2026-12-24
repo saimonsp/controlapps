@@ -10,7 +10,7 @@ const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
 const {
-    execP, fmtSize, cpuUsageFromTimes, parseNetstatAno,
+    execP, fmtSize, fmtNetSpeed, parsePsDate, cpuUsageFromTimes, parseNetstatAno,
     parseTasklistCsv, parsePsJson, isDir, PORT_SIGNATURES,
 } = require('./common');
 
@@ -24,8 +24,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- PowerShell
 
+// Força saída UTF-8 para preservar acentos em Windows PT-BR (DisplayName, hardware, etc.).
+const PS_UTF8_PREFIX = '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8;\n';
+
 function psJson(script, timeoutMs) {
-    return execP('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], timeoutMs || 15000)
+    return execP('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', PS_UTF8_PREFIX + script], timeoutMs || 15000)
         .then(({ stdout }) => stdout);
 }
 
@@ -98,9 +101,11 @@ async function topCpuProcess() {
 }
 
 async function getProcessRss(pid) {
-    const stdout = await psJson(`$p = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue; if ($p) { $p.WorkingSet64 }`, 10000);
+    const n = Number(pid);
+    if (!Number.isInteger(n) || n <= 0) throw new Error('PID inválido');
+    const stdout = await psJson(`$p = Get-Process -Id ${n} -ErrorAction SilentlyContinue; if ($p) { $p.WorkingSet64 }`, 10000);
     const rss = parseInt(String(stdout).trim(), 10);
-    if (!Number.isFinite(rss)) throw new Error('processo ' + pid + ' não encontrado');
+    if (!Number.isFinite(rss)) throw new Error('processo ' + n + ' não encontrado');
     return rss;
 }
 
@@ -208,6 +213,7 @@ function fmtDate(d) {
 
 function diskOf(p) {
     try {
+        if (typeof fs.statfsSync !== 'function') return { total: 0, avail: 0, used: 0 };
         const s = fs.statfsSync(p);
         const total = s.bsize * s.blocks;
         const avail = s.bavail * s.bsize;
@@ -219,7 +225,7 @@ async function netEnrichment() {
     try {
         const stdout = await cachedPs('net', 4000, `
 $ErrorActionPreference = 'SilentlyContinue'
-$adapters = @(Get-NetAdapter | Select-Object Name, Status, LinkSpeed)
+$adapters = @(Get-NetAdapter | Select-Object Name, Status, Speed, LinkSpeed)
 $stats = @(Get-NetAdapterStatistics | Select-Object Name, ReceivedBytes, SentBytes, ReceivedUnicastPackets, SentUnicastPackets, ReceivedDiscardedPackets, OutboundDiscardedPackets, ReceivedPacketErrors, OutboundPacketErrors)
 $defRoute = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1
 @{ Adapters = $adapters; Stats = $stats; DefaultAlias = if ($defRoute) { $defRoute.InterfaceAlias } else { $null } } | ConvertTo-Json -Depth 3 -Compress
@@ -233,21 +239,13 @@ $defRoute = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyCon
     } catch (e) { return { adapters: [], stats: [], defaultAlias: null }; }
 }
 
-function fmtSpeed(bps) {
-    const n = Number(bps) || 0;
-    if (!n) return 'N/A';
-    if (n >= 1e9) return (n / 1e9).toFixed(2).replace(/\.?0+$/, '') + ' Gbps';
-    if (n >= 1e6) return Math.round(n / 1e6) + ' Mbps';
-    return Math.round(n / 1e3) + ' Kbps';
-}
-
 async function getSystemFull() {
     const cores = (os.cpus() || []).length || 1;
     const usage = await sampleCpuUsage();
     const total = os.totalmem(), free = os.freemem();
     const disk = diskOf(HOME);
     const load = await cpuLoad();
-    const [net, snap] = await Promise.all([netEnrichment(), processSnapshot()]);
+    const [net, snap, memInfo] = await Promise.all([netEnrichment(), processSnapshot(), readMemInfo()]);
     const adapterByName = new Map((net.adapters || []).map(a => [String(a.Name), a]));
     const statsByName = new Map((net.stats || []).map(s => [String(s.Name), s]));
 
@@ -265,7 +263,7 @@ async function getSystemFull() {
             ip: ip4.address,
             mac: ip4.mac || 'N/A',
             state: ad ? (String(ad.Status).toLowerCase() === 'up' ? 'up' : 'down') : 'up',
-            speed: ad ? fmtSpeed(ad.LinkSpeed) : 'N/A',
+            speed: ad ? fmtNetSpeed(ad.Speed || ad.LinkSpeed) : 'N/A',
             default: !!net.defaultAlias && name === net.defaultAlias,
             rx_bytes: Number(st.ReceivedBytes) || 0,
             rx_packets: Number(st.ReceivedUnicastPackets) || 0,
@@ -293,6 +291,9 @@ async function getSystemFull() {
         .sort((a, b) => b.cpu - a.cpu)
         .slice(0, 5);
 
+    const swapTotalMb = Math.round(((memInfo && memInfo.swapTotal) || 0) / 1048576);
+    const swapUsedMb = Math.round(Math.max(0, ((memInfo && memInfo.swapTotal) || 0) - ((memInfo && memInfo.swapFree) || 0)) / 1048576);
+
     return {
         hostname: os.hostname(),
         kernel: os.release(),
@@ -312,8 +313,8 @@ async function getSystemFull() {
             used: Math.round((total - free) / 1048576),
             free: Math.round(free / 1048576),
             percent: total ? Number((((total - free) / total) * 100).toFixed(1)) : 0,
-            swap_total: 0,
-            swap_used: 0,
+            swap_total: swapTotalMb,
+            swap_used: swapUsedMb,
         },
         disk: {
             total: fmtSize(disk.total),
@@ -369,7 +370,7 @@ async function getHardware() {
 $ErrorActionPreference = 'SilentlyContinue'
 $cs = Get-CimInstance Win32_ComputerSystem
 $bb = Get-CimInstance Win32_BaseBoard
-$bios = Get-CimInstance Win32_BIOS
+$bios = Get-CimInstance Win32_BIOS | Select-Object Manufacturer, SMBIOSBIOSVersion, Version, @{n='ReleaseDate';e={ if ($_.ReleaseDate) { $_.ReleaseDate.ToString('yyyy-MM-dd') } else { $null } }}
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $enc = Get-CimInstance Win32_SystemEnclosure | Select-Object -First 1
 $gpus = @(Get-CimInstance Win32_VideoController | Select-Object Name)
@@ -388,7 +389,7 @@ $bat = Get-CimInstance Win32_Battery | Select-Object -First 1 EstimatedChargePer
     const rams = arr(v.RAMs);
     const totalMb = Math.round(rams.reduce((s, r) => s + (Number(r.Capacity) || 0), 0) / 1048576);
     const bat = v.BAT || null;
-    const relDate = bios.ReleaseDate ? String(bios.ReleaseDate).slice(0, 10) : 'N/A';
+    const relDate = parsePsDate(bios.ReleaseDate);
     return {
         system: {
             vendor: cs.Manufacturer || 'N/A',
@@ -494,9 +495,12 @@ function listZombies() { return []; }
 // Informações para relançar um processo igual (linha de comando via CIM).
 // O Windows não expõe o cwd de outro processo: usa-se o cwd do servidor.
 async function getProcessLaunchInfo(pid) {
-    const rows = await psArray('launch' + pid, 0, `Get-CimInstance Win32_Process -Filter "ProcessId = ${Number(pid)}" | Select-Object CommandLine, ExecutablePath | ConvertTo-Json -Depth 2 -Compress`, 10000);
+    const n = Number(pid);
+    if (!Number.isInteger(n) || n <= 0) throw new Error('PID inválido');
+    const stdout = await psJson(`Get-CimInstance Win32_Process -Filter "ProcessId = ${n}" | Select-Object CommandLine, ExecutablePath | ConvertTo-Json -Depth 2 -Compress`, 10000);
+    const rows = parsePsJson(stdout);
     const r = rows[0];
-    if (!r || !r.CommandLine) throw new Error('processo ' + pid + ' sem CommandLine legível');
+    if (!r || !r.CommandLine) throw new Error('processo ' + n + ' sem CommandLine legível');
     return { commandLine: String(r.CommandLine), cwd: process.cwd(), env: {} };
 }
 

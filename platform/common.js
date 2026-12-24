@@ -57,19 +57,29 @@ function cpuUsageFromTimes(prev, cur) {
 }
 
 // Saída do `netstat -ano` (somente linhas TCP LISTENING) -> [{port,name,pid,addr}]
-// O nome do processo é resolvido depois (tasklist), por isso parseNetstatAno
-// devolve pid numérico e quem chamou preenche `name`.
+// Suporta Windows em qualquer idioma (LISTENING, ESCUTANDO, À L'ÉCOUTE, ABHÖREN…)
+// usando o endereço remoto :0 como sinal independente de locale, além do nome do estado.
+const NON_LISTENING_STATES = new Set([
+    'ESTABLISHED', 'TIME_WAIT', 'CLOSE_WAIT', 'FIN_WAIT_1', 'FIN_WAIT_2',
+    'SYN_SENT', 'SYN_RECEIVED', 'LAST_ACK', 'CLOSING', 'BOUND',
+]);
 function parseNetstatAno(stdout) {
     const out = [];
     const seen = new Set();
     String(stdout || '').split(/\r?\n/).forEach(line => {
         const f = line.trim().split(/\s+/);
-        if (f.length < 5 || f[0].toUpperCase() !== 'TCP' || f[3].toUpperCase() !== 'LISTENING') return;
+        if (f.length < 5 || f[0].toUpperCase() !== 'TCP') return;
         const addr = f[1];
+        const foreign = f[2];
+        const pidStr = f[f.length - 1];
+        const state = f.slice(3, -1).join(' ').toUpperCase();
+        const isListening = state === 'LISTENING' ||
+            ((foreign === '0.0.0.0:0' || foreign === '[::]:0' || foreign === '*:*') && state && !NON_LISTENING_STATES.has(state));
+        if (!isListening) return;
         const colon = addr.lastIndexOf(':');
         if (colon < 0) return;
         const port = addr.slice(colon + 1);
-        const pid = Number(f[4]);
+        const pid = Number(pidStr);
         if (!/^\d+$/.test(port) || !Number.isInteger(pid)) return;
         const key = port + '|' + addr + '|' + pid;
         if (seen.has(key)) return;
@@ -79,6 +89,37 @@ function parseNetstatAno(stdout) {
         out.push({ port, name: 'unknown', pid: String(pid), addr: host + ':' + port });
     });
     return out;
+}
+
+// Formata velocidade de link de rede no Windows: aceita tanto número em bps
+// (propriedade Speed do Get-NetAdapter) quanto string já formatada ("1 Gbps" do LinkSpeed).
+function fmtNetSpeed(v) {
+    if (v == null || v === '') return 'N/A';
+    if (typeof v === 'string') {
+        const trimmed = v.trim();
+        if (/^\d+(?:[.,]\d+)?\s*[KMGT]?bps$/i.test(trimmed)) return trimmed;
+    }
+    const n = Number(v) || 0;
+    if (!n || !Number.isFinite(n)) return 'N/A';
+    if (n >= 1e9) return (n / 1e9).toFixed(2).replace(/\.?0+$/, '') + ' Gbps';
+    if (n >= 1e6) return Math.round(n / 1e6) + ' Mbps';
+    return Math.round(n / 1e3) + ' Kbps';
+}
+
+// Normaliza data serializada pelo PowerShell 5.1 ("/Date(1609459200000)/") ou ISO -> "YYYY-MM-DD".
+function parsePsDate(v) {
+    if (!v) return 'N/A';
+    const s = String(v).trim();
+    const m = /^\/Date\((-?\d+)(?:[+-]\d+)?\)\/$/.exec(s);
+    if (m) {
+        const d = new Date(Number(m[1]));
+        if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+        return 'N/A';
+    }
+    const iso = /^(\d{4}-\d{2}-\d{2})/.exec(s);
+    if (iso) return iso[1];
+    const d = new Date(s);
+    return !isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : 'N/A';
 }
 
 // Saída CSV do `tasklist /FO CSV` -> Map pid(string) -> nome do processo.
@@ -167,7 +208,7 @@ function nameFromCmdline(cmd) {
 }
 
 module.exports = {
-    isDir, isFile, execP, humanToBytes, fmtSize,
+    isDir, isFile, execP, humanToBytes, fmtSize, fmtNetSpeed, parsePsDate,
     cpuUsageFromTimes, parseNetstatAno, parseTasklistCsv, parsePsJson,
     samePath, isUnder, PORT_SIGNATURES, findProcessByPortToken, nameFromCmdline,
 };
